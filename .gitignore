@@ -1,0 +1,27 @@
+# Local credentials and runtime data
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+backend/storage/
+backend/uploads/
+# Dependencies, builds and local verification artifacts
+node_modules/
+dist/
+coverage/
+tmp/
+qa_tmp/
+qa_*.json
+.artifacts/
+*.log
+*.bundle
+# Local operational notes and editor files
+.vscode/
+.codex/
+.agents/
+DEV_CONTEXT.md
+KYC_TEST_REPORT.md
+PROJECT_CONTEXT.md
+desktop.ini
+_ON
