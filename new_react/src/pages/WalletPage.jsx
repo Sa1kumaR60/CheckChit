@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getWalletDetails, addFunds } from "../api/walletApi";
+import { getRole } from "../utils/authStorage";
 
 function WalletPage() {
   const navigate = useNavigate();
-  const role = localStorage.getItem("role");
+  const role = getRole();
   const [wallet, setWallet] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [depositAmount, setDepositAmount] = useState("");
@@ -13,7 +14,7 @@ function WalletPage() {
   const [successMessage, setSuccessMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const loadWallet = async () => {
+  const loadWallet = useCallback(async () => {
     try {
       const data = await getWalletDetails();
       setWallet(data.wallet);
@@ -24,11 +25,16 @@ function WalletPage() {
         error.response?.data?.message || "Failed to retrieve wallet information."
       );
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadWallet();
-  }, []);
+    const timeoutId = window.setTimeout(loadWallet, 0);
+    window.addEventListener("focus", loadWallet);
+    return () => {
+      window.clearTimeout(timeoutId);
+      window.removeEventListener("focus", loadWallet);
+    };
+  }, [loadWallet]);
 
   const handleDeposit = async (e) => {
     e.preventDefault();
@@ -65,13 +71,16 @@ function WalletPage() {
 
   const getTxBadge = (type) => {
     switch (type) {
+      case "FIXED_PAYOUT":
+        return <span className="badge badge-success">CHIT PAYOUT</span>;
       case "DEPOSIT":
       case "AUCTION_WINNING":
       case "DIVIDEND":
+      case "RESERVE":
+        case "COMMISSION":
         return <span className="badge badge-success">{type.replace("_", " ")}</span>;
       case "INSTALLMENT_PAYMENT":
       case "LATE_FEE":
-      case "COMMISSION":
       case "WITHDRAWAL":
         return <span className="badge badge-danger">{type.replace("_", " ")}</span>;
       default:
@@ -81,9 +90,12 @@ function WalletPage() {
 
   const getTxSignAndClass = (type) => {
     switch (type) {
+      case "FIXED_PAYOUT":
       case "DEPOSIT":
       case "AUCTION_WINNING":
       case "DIVIDEND":
+      case "RESERVE":
+        case "COMMISSION":
         return { sign: "+", className: "ledger-amount credit" };
       default:
         return { sign: "-", className: "ledger-amount debit" };

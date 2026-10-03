@@ -7,10 +7,11 @@ import {
   placeBid,
   startAuction,
 } from "../api/auctionApi";
+import { getRole } from "../utils/authStorage";
 
 function AuctionPage() {
   const navigate = useNavigate();
-  const role = localStorage.getItem("role");
+  const role = getRole();
   const [chits, setChits] = useState([]);
   const [selectedChit, setSelectedChit] = useState(null);
   const [selectedDetails, setSelectedDetails] = useState(null);

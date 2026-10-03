@@ -20,6 +20,7 @@ import {
   logoutOtherDevices,
   deactivateAccount,
 } from "../api/profileApi";
+import { clearAuthSession } from "../utils/authStorage";
 
 function ProfilePage() {
   const navigate = useNavigate();
@@ -285,7 +286,7 @@ function ProfilePage() {
     try {
       await deactivateAccount(deactivateReason);
       alert("Your account has been deactivated.");
-      localStorage.clear();
+      clearAuthSession();
       navigate("/");
     } catch (err) {
       alert(err.response?.data?.message || "Cannot deactivate account at this time.");
@@ -309,7 +310,7 @@ function ProfilePage() {
           <button className="btn btn-secondary" onClick={() => navigate(isMember ? "/member" : "/admin")}>
             ← Dashboard
           </button>
-          <button className="btn btn-danger" onClick={() => { localStorage.clear(); navigate("/"); }}>
+          <button className="btn btn-danger" onClick={() => { clearAuthSession(); navigate("/"); }}>
             Logout
           </button>
         </div>

@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS chits (
   group_name VARCHAR(255) NOT NULL DEFAULT 'Unnamed Chit Group',
   admin_id INT NOT NULL,
   type ENUM('FIXED', 'AUCTION') NOT NULL DEFAULT 'FIXED',
-  status ENUM('DRAFT', 'WAITING_CONFIG', 'WAITING_MEMBERS', 'READY_TO_START', 'ACTIVE', 'AUCTION_RUNNING', 'PAYMENT_COLLECTION', 'COMPLETED', 'CLOSED') NOT NULL DEFAULT 'DRAFT',
+  chit_format ENUM('AUCTION', 'CF1', 'CF2') NOT NULL DEFAULT 'CF2',
+  status ENUM('DRAFT', 'WAITING_CONFIG', 'WAITING_MEMBERS', 'READY_TO_START', 'ACTIVE', 'AUCTION_RUNNING', 'PAYMENT_COLLECTION', 'COMPLETED', 'CLOSED', 'PAYOUT_PENDING') NOT NULL DEFAULT 'DRAFT',
   chit_value DECIMAL(12, 2) NOT NULL,
   start_date DATE NOT NULL,
   end_date DATE NOT NULL,
@@ -36,8 +37,13 @@ CREATE TABLE IF NOT EXISTS chits (
   minimum_members_required INT NOT NULL DEFAULT 1,
   minimum_collection_required DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   monthly_installment DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  post_availing_installment DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   late_fee_rate DECIMAL(5, 4) NOT NULL DEFAULT 0.0200,
   admin_commission_rate DECIMAL(5, 4) NOT NULL DEFAULT 0.0500,
+  admin_commission_amount DECIMAL(12, 2) NULL,
+  commission_model ENUM('LEGACY', 'MONTHLY_DEDUCTED', 'CF2_RESERVE') NOT NULL DEFAULT 'LEGACY',
+  admin_commission_type ENUM('AMOUNT', 'PERCENTAGE') NOT NULL DEFAULT 'AMOUNT',
+  admin_commission_value DECIMAL(20, 8) NULL,
   reserve_rate DECIMAL(5, 4) NOT NULL DEFAULT 0.0200,
   description TEXT,
   auction_method ENUM('HIGHEST_DISCOUNT', 'LOWEST_BID', 'MANUAL_WINNER', 'HYBRID') NULL,
@@ -57,6 +63,7 @@ CREATE TABLE IF NOT EXISTS chit_monthly_rules (
   rule_id INT PRIMARY KEY AUTO_INCREMENT,
   chit_id INT NOT NULL,
   month_number INT NOT NULL,
+  payout_amount DECIMAL(12, 2) NULL,
   fixed_installment_amount DECIMAL(12, 2) NULL,
   winner_pays_amount DECIMAL(12, 2) NULL,
   non_winner_pays_amount DECIMAL(12, 2) NULL,
@@ -180,6 +187,36 @@ CREATE TABLE IF NOT EXISTS monthly_pools (
   CONSTRAINT fk_monthly_pools_approver FOREIGN KEY (approved_by) REFERENCES users(user_id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS fixed_chit_payouts (
+  payout_id INT PRIMARY KEY AUTO_INCREMENT,
+  chit_id INT NOT NULL,
+  installment_number INT NOT NULL,
+  member_id INT NOT NULL,
+  pool_id INT NOT NULL,
+  amount DECIMAL(12, 2) NOT NULL,
+  released_by INT NOT NULL,
+  released_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_fixed_payout_month (chit_id, installment_number),
+  UNIQUE KEY uq_fixed_payout_member (chit_id, member_id),
+  CONSTRAINT fk_fixed_payout_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id),
+  CONSTRAINT fk_fixed_payout_member FOREIGN KEY (member_id) REFERENCES users(user_id),
+  CONSTRAINT fk_fixed_payout_pool FOREIGN KEY (pool_id) REFERENCES monthly_pools(pool_id),
+  CONSTRAINT fk_fixed_payout_admin FOREIGN KEY (released_by) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS fixed_chit_commissions (
+  commission_id INT PRIMARY KEY AUTO_INCREMENT,
+  chit_id INT NOT NULL,
+  pool_id INT NOT NULL,
+  amount DECIMAL(12, 2) NOT NULL,
+  released_by INT NOT NULL,
+  released_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_fixed_pool_commission (chit_id, pool_id),
+  CONSTRAINT fk_fixed_commission_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id),
+  CONSTRAINT fk_fixed_commission_pool FOREIGN KEY (pool_id) REFERENCES monthly_pools(pool_id),
+  CONSTRAINT fk_fixed_commission_admin FOREIGN KEY (released_by) REFERENCES users(user_id)
+);
+
 CREATE TABLE IF NOT EXISTS auctions (
   auction_id INT PRIMARY KEY AUTO_INCREMENT,
   chit_id INT NOT NULL,
@@ -235,7 +272,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   transaction_id INT PRIMARY KEY AUTO_INCREMENT,
   wallet_id INT NOT NULL,
   amount DECIMAL(12, 2) NOT NULL,
-  type ENUM('DEPOSIT', 'WITHDRAWAL', 'INSTALLMENT_PAYMENT', 'AUCTION_WINNING', 'DIVIDEND', 'LATE_FEE', 'COMMISSION', 'RESERVE', 'REFUND', 'BONUS', 'CASHBACK', 'MANUAL_ADJUSTMENT') NOT NULL,
+  type ENUM('DEPOSIT', 'WITHDRAWAL', 'INSTALLMENT_PAYMENT', 'AUCTION_WINNING', 'DIVIDEND', 'LATE_FEE', 'COMMISSION', 'RESERVE', 'REFUND', 'BONUS', 'CASHBACK', 'MANUAL_ADJUSTMENT', 'FIXED_PAYOUT') NOT NULL,
   reference_id INT NULL,
   reference_type ENUM('PAYMENT', 'AUCTION', 'SYSTEM', 'CHIT') NULL,
   description VARCHAR(255) NULL,
@@ -438,3 +475,15 @@ CREATE TABLE IF NOT EXISTS user_sessions (
   CONSTRAINT fk_user_sessions_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
 
+
+
+CREATE TABLE IF NOT EXISTS fixed_chit_final_settlements (
+  chit_id INT PRIMARY KEY,
+  amount DECIMAL(12,2) NOT NULL,
+  reviewed_by INT NOT NULL,
+  review_token CHAR(64) NOT NULL,
+  summary JSON NOT NULL,
+  settled_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (chit_id) REFERENCES chits(chit_id),
+  FOREIGN KEY (reviewed_by) REFERENCES users(user_id)
+);

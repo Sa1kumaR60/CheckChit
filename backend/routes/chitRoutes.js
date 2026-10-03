@@ -1,7 +1,10 @@
 const express = require("express");
 const { authMiddleware, requireRole } = require("../middleware/authMiddleware");
+const { releasePayout, setGroupCommission } = require("../controllers/fixedPayoutController");
+const { reviewSettlement, confirmSettlement } = require('../controllers/reserveSettlementController');
 const {
   createWizardChit,
+  updateWizardChit,
   saveMonthlyRules,
   configureMemberSlots,
   getFinancialSimulationPreview,
@@ -9,6 +12,7 @@ const {
   claimInvitationByToken,
   getChits,
   getChitDetails,
+  deleteChit,
   getInvitations,
 } = require("../controllers/chitController");
 
@@ -22,6 +26,7 @@ router.post("/invitations/:invitationId/accept", authMiddleware, claimInvitation
 
 // Wizard endpoints (Admin)
 router.post("/wizard/create", authMiddleware, requireRole("ADMIN"), createWizardChit);
+router.patch("/wizard/:chitId", authMiddleware, requireRole("ADMIN"), updateWizardChit);
 router.post("/wizard/:chitId/rules", authMiddleware, requireRole("ADMIN"), saveMonthlyRules);
 router.post("/wizard/:chitId/slots", authMiddleware, requireRole("ADMIN"), configureMemberSlots);
 router.get("/wizard/:chitId/simulation", authMiddleware, requireRole("ADMIN"), getFinancialSimulationPreview);
@@ -30,5 +35,10 @@ router.post("/wizard/:chitId/activate", authMiddleware, requireRole("ADMIN"), ac
 // Backward compatible creation endpoint
 router.post("/", authMiddleware, requireRole("ADMIN"), createWizardChit);
 router.get("/:chitId", authMiddleware, getChitDetails);
+router.delete("/:chitId", authMiddleware, requireRole("ADMIN"), deleteChit);
+router.post("/:chitId/payouts/:installmentNumber/release", authMiddleware, requireRole("ADMIN"), releasePayout);
+router.patch("/:chitId/commission", authMiddleware, requireRole("ADMIN"), setGroupCommission);
+router.get('/:chitId/settlement', authMiddleware, requireRole('ADMIN'), reviewSettlement);
+router.post('/:chitId/settlement', authMiddleware, requireRole('ADMIN'), confirmSettlement);
 
 module.exports = router;

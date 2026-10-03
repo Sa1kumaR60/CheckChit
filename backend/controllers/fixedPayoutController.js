@@ -1,0 +1,49 @@
+const db = require("../db");
+const { releaseFixedPayout } = require("../utils/fixedChitPayouts");
+const { setLegacyGroupCommission } = require("../utils/groupCommission");
+
+const releasePayout = async (req, res) => {
+  if (req.user?.role !== "ADMIN") return res.status(403).json({ message: "Only admins can release payouts" });
+  let connection;
+  try {
+    connection = await db.promise().getConnection();
+    await connection.beginTransaction();
+    const payout = await releaseFixedPayout(connection, {
+      chitId: req.params.chitId,
+      installmentNumber: req.params.installmentNumber,
+      adminId: req.user.id,
+    });
+    await connection.commit();
+    return res.status(201).json({ message: "Payout released to the member's wallet successfully.", payout });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    return res.status(error.code === "ER_DUP_ENTRY" ? 409 : error.status || 500).json({
+      message: error.code === "ER_DUP_ENTRY" ? "This payout has already been released." : error.message,
+    });
+  } finally {
+    connection?.release();
+  }
+};
+
+const setGroupCommission = async (req, res) => {
+  if (req.user?.role !== "ADMIN") return res.status(403).json({ message: "Only admins can set commissions" });
+  let connection;
+  try {
+    connection = await db.promise().getConnection();
+    await connection.beginTransaction();
+    const amount = await setLegacyGroupCommission(connection, {
+      chitId: req.params.chitId,
+      adminId: req.user.id,
+      amount: req.body.admin_commission_amount,
+    });
+    await connection.commit();
+    return res.status(200).json({ message: "Admin commission saved.", admin_commission_amount: amount });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    return res.status(error.status || 500).json({ message: error.message });
+  } finally {
+    connection?.release();
+  }
+};
+
+module.exports = { releasePayout, setGroupCommission };
