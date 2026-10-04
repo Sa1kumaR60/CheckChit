@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { loginUser } from "../api/authApi";
 import { useNavigate } from "react-router-dom";
+import { getRole, getToken, saveAuthSession } from "../utils/authStorage";
 
 function Login() {
   const navigate = useNavigate();
@@ -13,10 +14,13 @@ function Login() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("user");
-  }, []);
+    const token = getToken();
+    const role = getRole();
+
+    if (!token) return;
+
+    navigate(role === "ADMIN" ? "/admin" : "/member", { replace: true });
+  }, [navigate]);
 
   const handleChange = (e) => {
     setForm({
@@ -38,16 +42,15 @@ function Login() {
     try {
       const res = await loginUser(form);
 
-      localStorage.setItem("token", res.data.token);
-      localStorage.setItem("role", res.data.role);
-      localStorage.setItem(
-        "user",
-        JSON.stringify({
+      saveAuthSession({
+        token: res.data.token,
+        role: res.data.role,
+        user: {
           id: res.data.user_id,
           role: res.data.role,
           phone: form.phone,
-        })
-      );
+        },
+      });
 
       if (res.data.role === "ADMIN") {
         navigate("/admin");

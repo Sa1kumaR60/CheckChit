@@ -13,7 +13,7 @@ class IKycAdapter {
 
   /**
    * Initiates a verification session and returns authorization URL parameters
-   * @param {Object} params - { userId, callbackUrl, stateToken }
+   * @param {Object} params - { userId, frontendUrl, callbackUrl, stateToken, codeVerifier }
    * @returns {Promise<{ redirectUrl: string, codeVerifier?: string }>}
    */
   async initiateVerification(params) {
@@ -22,15 +22,11 @@ class IKycAdapter {
 
   /**
    * Processes OAuth callback and extracts verified identity metadata
-   * @param {Object} params - { code, stateToken, codeVerifier }
+   * @param {Object} params - { code, session }
    * @returns {Promise<{
    *   success: boolean,
-   *   verifiedName: string,
-   *   dob?: string,
-   *   gender?: string,
-   *   maskedAadhaar?: string,
-   *   cleanAadhaar?: string,
-   *   providerReferenceId?: string,
+   *   aadhaar?: { verified: boolean, identityKey: string, name: string, dob: string, masked?: string },
+   *   pan?: { issued: boolean, number: string, name: string, dob?: string },
    *   reasonCode?: string,
    *   errorDetails?: string
    * }>}

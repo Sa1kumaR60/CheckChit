@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS chits (
   group_name VARCHAR(255) NOT NULL DEFAULT 'Unnamed Chit Group',
   admin_id INT NOT NULL,
   type ENUM('FIXED', 'AUCTION') NOT NULL DEFAULT 'FIXED',
-  status ENUM('DRAFT', 'WAITING_CONFIG', 'WAITING_MEMBERS', 'READY_TO_START', 'ACTIVE', 'AUCTION_RUNNING', 'PAYMENT_COLLECTION', 'COMPLETED', 'CLOSED') NOT NULL DEFAULT 'DRAFT',
+  chit_format ENUM('AUCTION', 'CF1', 'CF2') NOT NULL DEFAULT 'CF2',
+  status ENUM('DRAFT', 'WAITING_CONFIG', 'WAITING_MEMBERS', 'READY_TO_START', 'ACTIVE', 'AUCTION_RUNNING', 'PAYMENT_COLLECTION', 'COMPLETED', 'CLOSED', 'PAYOUT_PENDING') NOT NULL DEFAULT 'DRAFT',
   chit_value DECIMAL(12, 2) NOT NULL,
   start_date DATE NOT NULL,
   end_date DATE NOT NULL,
@@ -36,8 +37,13 @@ CREATE TABLE IF NOT EXISTS chits (
   minimum_members_required INT NOT NULL DEFAULT 1,
   minimum_collection_required DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   monthly_installment DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  post_availing_installment DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   late_fee_rate DECIMAL(5, 4) NOT NULL DEFAULT 0.0200,
   admin_commission_rate DECIMAL(5, 4) NOT NULL DEFAULT 0.0500,
+  admin_commission_amount DECIMAL(12, 2) NULL,
+  commission_model ENUM('LEGACY', 'MONTHLY_DEDUCTED', 'CF2_RESERVE') NOT NULL DEFAULT 'LEGACY',
+  admin_commission_type ENUM('AMOUNT', 'PERCENTAGE') NOT NULL DEFAULT 'AMOUNT',
+  admin_commission_value DECIMAL(20, 8) NULL,
   reserve_rate DECIMAL(5, 4) NOT NULL DEFAULT 0.0200,
   description TEXT,
   auction_method ENUM('HIGHEST_DISCOUNT', 'LOWEST_BID', 'MANUAL_WINNER', 'HYBRID') NULL,
@@ -57,6 +63,7 @@ CREATE TABLE IF NOT EXISTS chit_monthly_rules (
   rule_id INT PRIMARY KEY AUTO_INCREMENT,
   chit_id INT NOT NULL,
   month_number INT NOT NULL,
+  payout_amount DECIMAL(12, 2) NULL,
   fixed_installment_amount DECIMAL(12, 2) NULL,
   winner_pays_amount DECIMAL(12, 2) NULL,
   non_winner_pays_amount DECIMAL(12, 2) NULL,
@@ -180,6 +187,36 @@ CREATE TABLE IF NOT EXISTS monthly_pools (
   CONSTRAINT fk_monthly_pools_approver FOREIGN KEY (approved_by) REFERENCES users(user_id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS fixed_chit_payouts (
+  payout_id INT PRIMARY KEY AUTO_INCREMENT,
+  chit_id INT NOT NULL,
+  installment_number INT NOT NULL,
+  member_id INT NOT NULL,
+  pool_id INT NOT NULL,
+  amount DECIMAL(12, 2) NOT NULL,
+  released_by INT NOT NULL,
+  released_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_fixed_payout_month (chit_id, installment_number),
+  UNIQUE KEY uq_fixed_payout_member (chit_id, member_id),
+  CONSTRAINT fk_fixed_payout_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id),
+  CONSTRAINT fk_fixed_payout_member FOREIGN KEY (member_id) REFERENCES users(user_id),
+  CONSTRAINT fk_fixed_payout_pool FOREIGN KEY (pool_id) REFERENCES monthly_pools(pool_id),
+  CONSTRAINT fk_fixed_payout_admin FOREIGN KEY (released_by) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS fixed_chit_commissions (
+  commission_id INT PRIMARY KEY AUTO_INCREMENT,
+  chit_id INT NOT NULL,
+  pool_id INT NOT NULL,
+  amount DECIMAL(12, 2) NOT NULL,
+  released_by INT NOT NULL,
+  released_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_fixed_pool_commission (chit_id, pool_id),
+  CONSTRAINT fk_fixed_commission_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id),
+  CONSTRAINT fk_fixed_commission_pool FOREIGN KEY (pool_id) REFERENCES monthly_pools(pool_id),
+  CONSTRAINT fk_fixed_commission_admin FOREIGN KEY (released_by) REFERENCES users(user_id)
+);
+
 CREATE TABLE IF NOT EXISTS auctions (
   auction_id INT PRIMARY KEY AUTO_INCREMENT,
   chit_id INT NOT NULL,
@@ -235,7 +272,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   transaction_id INT PRIMARY KEY AUTO_INCREMENT,
   wallet_id INT NOT NULL,
   amount DECIMAL(12, 2) NOT NULL,
-  type ENUM('DEPOSIT', 'WITHDRAWAL', 'INSTALLMENT_PAYMENT', 'AUCTION_WINNING', 'DIVIDEND', 'LATE_FEE', 'COMMISSION', 'RESERVE', 'REFUND', 'BONUS', 'CASHBACK', 'MANUAL_ADJUSTMENT') NOT NULL,
+  type ENUM('DEPOSIT', 'WITHDRAWAL', 'INSTALLMENT_PAYMENT', 'AUCTION_WINNING', 'DIVIDEND', 'LATE_FEE', 'COMMISSION', 'RESERVE', 'REFUND', 'BONUS', 'CASHBACK', 'MANUAL_ADJUSTMENT', 'FIXED_PAYOUT') NOT NULL,
   reference_id INT NULL,
   reference_type ENUM('PAYMENT', 'AUCTION', 'SYSTEM', 'CHIT') NULL,
   description VARCHAR(255) NULL,
@@ -311,13 +348,18 @@ CREATE TABLE IF NOT EXISTS user_kyc (
   user_id INT NOT NULL UNIQUE,
   pan_number_masked VARCHAR(20) NULL,
   pan_number_hash VARCHAR(64) NULL,
-  aadhaar_number_masked VARCHAR(20) NOT NULL,
-  aadhaar_number_hash VARCHAR(64) NOT NULL,
+  aadhaar_number_masked VARCHAR(20) NULL,
+  aadhaar_number_hash VARCHAR(64) NULL,
   id_document_path VARCHAR(255) NULL,
   verification_provider VARCHAR(50) NOT NULL DEFAULT 'MANUAL',
+  policy_version SMALLINT NOT NULL DEFAULT 0,
+  verification_environment VARCHAR(16) NULL,
+  aadhaar_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  pan_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  verified_legal_name VARCHAR(120) NULL,
   provider_reference_id VARCHAR(100) NULL,
   reason_code VARCHAR(100) NULL,
-  status ENUM('NOT_STARTED', 'IN_PROGRESS', 'VERIFIED', 'REVIEW_REQUIRED', 'REJECTED') NOT NULL DEFAULT 'NOT_STARTED',
+  status VARCHAR(32) NOT NULL DEFAULT 'NOT_STARTED',
   rejection_reason VARCHAR(255) NULL,
   verified_by INT NULL,
   verified_at DATETIME NULL,
@@ -334,10 +376,16 @@ CREATE TABLE IF NOT EXISTS user_kyc (
 CREATE TABLE IF NOT EXISTS kyc_verification_sessions (
   session_id INT PRIMARY KEY AUTO_INCREMENT,
   user_id INT NOT NULL,
-  state_token VARCHAR(64) NOT NULL UNIQUE,
+  state_token VARCHAR(64) NOT NULL UNIQUE COMMENT 'SHA256 of browser state token',
+  verification_environment VARCHAR(16) NULL,
+  callback_url VARCHAR(500) NULL,
+  authorization_code_hash CHAR(64) NULL,
+  mock_scenario VARCHAR(32) NULL,
+  mock_identity VARCHAR(32) NULL,
+  public_result JSON NULL,
   provider VARCHAR(50) NOT NULL,
   code_verifier VARCHAR(128) NULL,
-  status ENUM('INITIATED', 'COMPLETED', 'CANCELLED', 'FAILED', 'EXPIRED') NOT NULL DEFAULT 'INITIATED',
+  status VARCHAR(32) NOT NULL DEFAULT 'INITIATED',
   reason_code VARCHAR(100) NULL,
   error_details VARCHAR(255) NULL,
   expires_at DATETIME NOT NULL,
@@ -351,8 +399,12 @@ CREATE TABLE IF NOT EXISTS user_kyc_history (
   history_id INT PRIMARY KEY AUTO_INCREMENT,
   kyc_id INT NOT NULL,
   user_id INT NOT NULL,
-  action_type ENUM('SUBMITTED', 'VERIFIED', 'REJECTED', 'RESUBMITTED', 'REVIEW_REQUIRED') NOT NULL,
-  status ENUM('NOT_STARTED', 'IN_PROGRESS', 'VERIFIED', 'REVIEW_REQUIRED', 'REJECTED') NOT NULL,
+  action_type VARCHAR(32) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  previous_status VARCHAR(32) NULL,
+  reason_code VARCHAR(100) NULL,
+  verification_environment VARCHAR(16) NULL,
+  ip_address VARCHAR(45) NULL,
   rejection_reason VARCHAR(255) NULL,
   performed_by INT NOT NULL,
   performed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -438,3 +490,26 @@ CREATE TABLE IF NOT EXISTS user_sessions (
   CONSTRAINT fk_user_sessions_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
 
+
+
+CREATE TABLE IF NOT EXISTS fixed_chit_final_settlements (
+  chit_id INT PRIMARY KEY,
+  amount DECIMAL(12,2) NOT NULL,
+  reviewed_by INT NOT NULL,
+  review_token CHAR(64) NOT NULL,
+  summary JSON NOT NULL,
+  settled_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (chit_id) REFERENCES chits(chit_id),
+  FOREIGN KEY (reviewed_by) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS kyc_identity_claims (
+  verification_environment VARCHAR(16) NOT NULL,
+  identity_type VARCHAR(16) NOT NULL,
+  identity_hash CHAR(64) NOT NULL,
+  user_id INT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (verification_environment, identity_type, identity_hash),
+  UNIQUE KEY uq_kyc_claim_user (verification_environment, identity_type, user_id),
+  CONSTRAINT fk_kyc_claim_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE RESTRICT
+);

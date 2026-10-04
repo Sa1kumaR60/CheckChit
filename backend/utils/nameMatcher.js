@@ -18,7 +18,7 @@ function normalizeName(name) {
   let clean = name.trim().toUpperCase();
 
   // 2. Replace punctuation with space
-  clean = clean.replace(/[^A-Z0-9\s]/g, " ");
+  clean = clean.normalize("NFC").replace(/[^\p{L}\p{N}\s]/gu, " ");
 
   // 3. Tokenize
   const tokens = clean.split(/\s+/).filter(Boolean);

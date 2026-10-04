@@ -1,4 +1,30 @@
 const { DEFAULT_DEFAULTER_MONTHS, getDueInstallmentCount, roundCurrency } = require("./chitCalculations");
+const { getFixedChitInstallmentAmount } = require("./fixedChit");
+
+const getMonthlyRules = async (db, chitId) => {
+  const [rules] = await db.query(
+    "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
+    [chitId]
+  );
+  return rules;
+};
+
+const getPendingDuesAmount = ({ chit, monthlyRules, assignedMonth, unpaidInstallments }) => {
+  return roundCurrency(
+    unpaidInstallments.reduce((total, installmentNumber) => {
+      const amount =
+        chit.type === "FIXED"
+          ? getFixedChitInstallmentAmount({
+              chit,
+              monthlyRules,
+              assignedMonth,
+              installmentNumber,
+            })
+          : Number(chit.monthly_installment || 0);
+      return total + amount;
+    }, 0)
+  );
+};
 
 const getMemberFinancialSummary = async (db, chit, memberId) => {
   const [payments] = await db.query(
@@ -10,6 +36,11 @@ const getMemberFinancialSummary = async (db, chit, memberId) => {
     `,
     [chit.chit_id, memberId]
   );
+  const [[membership]] = await db.query(
+    "SELECT assigned_month FROM chit_members WHERE chit_id = ? AND member_id = ?",
+    [chit.chit_id, memberId]
+  );
+  const monthlyRules = await getMonthlyRules(db, chit.chit_id);
 
   const dueInstallmentCount = getDueInstallmentCount(chit.start_date, chit.duration_months);
   const paidInstallments = new Set(
@@ -32,7 +63,12 @@ const getMemberFinancialSummary = async (db, chit, memberId) => {
   const penaltyTotal = roundCurrency(
     payments.reduce((total, payment) => total + Number(payment.late_fee || 0), 0)
   );
-  const pendingDues = roundCurrency(unpaidInstallments.length * Number(chit.monthly_installment));
+  const pendingDues = getPendingDuesAmount({
+    chit,
+    monthlyRules,
+    assignedMonth: membership?.assigned_month,
+    unpaidInstallments,
+  });
   const unpaidCount = unpaidInstallments.length;
 
   return {
@@ -60,6 +96,7 @@ const getChitFinancialOverview = async (db, chit, members) => {
   );
 
   const dueInstallmentCount = getDueInstallmentCount(chit.start_date, chit.duration_months);
+  const monthlyRules = await getMonthlyRules(db, chit.chit_id);
   
   const paymentsByMember = allPayments.reduce((acc, p) => {
     if (!acc[p.member_id]) acc[p.member_id] = [];
@@ -84,7 +121,12 @@ const getChitFinancialOverview = async (db, chit, members) => {
     const onTimeCount = payments.filter(p => p.payment_status === "PAID_ON_TIME").length;
     const latePaymentCount = payments.filter(p => p.payment_status === "LATE_PAYMENT").length;
     const penaltyTotal = roundCurrency(payments.reduce((t, p) => t + Number(p.late_fee || 0), 0));
-    const pendingDues = roundCurrency(unpaidInstallments.length * Number(chit.monthly_installment));
+    const pendingDues = getPendingDuesAmount({
+      chit,
+      monthlyRules,
+      assignedMonth: member.assigned_month,
+      unpaidInstallments,
+    });
     const unpaidCount = unpaidInstallments.length;
 
     return {

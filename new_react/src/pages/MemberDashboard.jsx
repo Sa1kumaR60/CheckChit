@@ -9,6 +9,7 @@ import {
   markNotificationAsRead,
 } from "../api/chitApi";
 import KYCModal from "../components/KYCModal";
+import { clearAuthSession, getStoredUser } from "../utils/authStorage";
 
 function MemberDashboard() {
   const navigate = useNavigate();
@@ -16,10 +17,7 @@ function MemberDashboard() {
   const [wallet, setWallet] = useState(null);
   const [invitations, setInvitations] = useState([]);
   const [errorMessage, setErrorMessage] = useState("");
-  const [user] = useState(() => {
-    const localUser = localStorage.getItem("user");
-    return localUser ? JSON.parse(localUser) : null;
-  });
+  const [user] = useState(() => getStoredUser());
   const [notifications, setNotifications] = useState([]);
   const [showKyc, setShowKyc] = useState(false);
   const [currentInviteId, setCurrentInviteId] = useState(null);
@@ -104,7 +102,7 @@ function MemberDashboard() {
   }, []);
 
   const logout = () => {
-    localStorage.clear();
+    clearAuthSession();
     navigate("/");
   };
 

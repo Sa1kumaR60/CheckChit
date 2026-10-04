@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { getAdminDashboard } from "../api/dashboardApi";
 import { getWalletDetails } from "../api/walletApi";
 import { adminResetMemberPassword } from "../api/authApi";
+import { clearAuthSession, getStoredUser } from "../utils/authStorage";
 
 function AdminDashboard() {
   const navigate = useNavigate();
@@ -10,10 +11,8 @@ function AdminDashboard() {
   const [wallet, setWallet] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [resetLoading, setResetLoading] = useState(false);
-  const [user] = useState(() => {
-    const localUser = localStorage.getItem("user");
-    return localUser ? JSON.parse(localUser) : null;
-  });
+  const [selectedChitId, setSelectedChitId] = useState(null);
+  const [user] = useState(() => getStoredUser());
 
   const handleAdminResetPassword = async (memberId, memberName) => {
     if (!window.confirm(`Initiate secure password reset for member ${memberName}? A reset code will be dispatched directly to their phone/email.`)) {
@@ -50,13 +49,41 @@ function AdminDashboard() {
     return () => window.clearTimeout(timeoutId);
   }, []);
 
+  useEffect(() => {
+    if (!dashboard?.chits?.length) return;
+
+    const selectedExists = dashboard.chits.some(
+      (chit) => String(chit.chit_id) === String(selectedChitId)
+    );
+
+    if (!selectedChitId || !selectedExists) {
+      setSelectedChitId(dashboard.chits[0].chit_id);
+    }
+  }, [dashboard, selectedChitId]);
+
   const logout = () => {
-    localStorage.clear();
+    clearAuthSession();
     navigate("/");
   };
 
   const money = (value) =>
     Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 });
+
+  const formatDate = (value) => (value ? new Date(value).toLocaleDateString("en-IN") : "Not set");
+
+  const getChitLabel = (chit) =>
+    chit?.type === "FIXED" ? `Non-Auction ${chit.chit_format || "CF2"}` : "Auction Chit";
+
+  const getChitStatusBadgeClass = (status) =>
+    ["ACTIVE", "COMPLETED", "CLOSED"].includes(status)
+      ? "badge-success"
+      : ["DRAFT", "WAITING_CONFIG", "WAITING_MEMBERS", "READY_TO_START"].includes(status)
+        ? "badge-primary"
+        : "badge-warning";
+
+  const selectedChit =
+    dashboard?.chits?.find((chit) => String(chit.chit_id) === String(selectedChitId)) ||
+    dashboard?.chits?.[0];
 
   return (
     <div>
@@ -95,56 +122,143 @@ function AdminDashboard() {
         {dashboard && (
           <>
             <div className="glass-card mb-8">
-              <h2 className="mb-4">Real-Time Cash Position</h2>
-              <div className="stats-grid" style={{ marginBottom: 0 }}>
-                <div className="stat-card success">
-                  <span className="stat-label">Total Collected</span>
-                  <span className="stat-value" style={{ color: "var(--success)" }}>
-                    ₹{money(dashboard.finance?.total_collected)}
-                  </span>
-                </div>
-                <div className="stat-card warning">
-                  <span className="stat-label">Locked Auction Amount</span>
-                  <span className="stat-value" style={{ color: "var(--warning)" }}>
-                    ₹{money(dashboard.finance?.locked_auction_amount)}
-                  </span>
-                </div>
-                <div className="stat-card accent">
-                  <span className="stat-label">Reserve Fund</span>
-                  <span className="stat-value" style={{ color: "var(--accent)" }}>
-                    ₹{money(dashboard.finance?.reserve_fund)}
-                  </span>
-                </div>
-                <div className="stat-card primary">
-                  <span className="stat-label">Available Balance</span>
-                  <span className="stat-value">
-                    ₹{money(dashboard.finance?.available_balance)}
-                  </span>
-                </div>
-                <div className="stat-card success">
-                  <span className="stat-label">Commission Earned</span>
-                  <span className="stat-value" style={{ color: "var(--success)" }}>
-                    ₹{money(dashboard.finance?.commission_earned)}
-                  </span>
-                </div>
-                <div className="stat-card danger">
-                  <span className="stat-label">Pending Installments</span>
-                  <span className="stat-value" style={{ color: "var(--danger)" }}>
-                    ₹{money(dashboard.finance?.pending_installments)}
-                  </span>
+              <div className="flex-between mb-4" style={{ alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
+                <div>
+                  <h2>Chit Group Financial View</h2>
+                  <p className="view-subtitle">Select one group to see commission earned and the important numbers for that chit.</p>
                 </div>
               </div>
+
+              {dashboard.chits.length === 0 ? (
+                <div className="text-center" style={{ padding: "3rem 0" }}>
+                  <p style={{ color: "var(--text-muted)", marginBottom: "1.5rem" }}>No chit groups created yet.</p>
+                  <button className="btn btn-primary" onClick={() => navigate("/create-chit")}>Create First Chit Group</button>
+                </div>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: "1.5rem" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", maxHeight: "460px", overflowY: "auto", paddingRight: "0.25rem" }}>
+                    {dashboard.chits.map((chit) => {
+                      const isSelected = String(selectedChit?.chit_id) === String(chit.chit_id);
+
+                      return (
+                        <button
+                          key={chit.chit_id}
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => setSelectedChitId(chit.chit_id)}
+                          style={{
+                            justifyContent: "space-between",
+                            alignItems: "flex-start",
+                            textAlign: "left",
+                            padding: "1rem",
+                            background: isSelected ? "rgba(99, 102, 241, 0.18)" : "rgba(255, 255, 255, 0.04)",
+                            borderColor: isSelected ? "var(--primary)" : "var(--panel-border)",
+                            boxShadow: isSelected ? "0 0 0 1px rgba(99, 102, 241, 0.35)" : "none",
+                          }}
+                        >
+                          <span style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+                            <strong style={{ color: "var(--text-primary)" }}>{chit.group_name}</strong>
+                            <span style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>
+                              #{chit.chit_id} | {getChitLabel(chit)} | {chit.status === "PAYOUT_PENDING" ? "Payout Pending" : chit.status}
+                            </span>
+                            <span style={{ color: "var(--text-secondary)", fontSize: "0.78rem" }}>
+                              {chit.joined_members} / {chit.total_members} members joined
+                            </span>
+                          </span>
+                          <span style={{ display: "flex", flexDirection: "column", gap: "0.25rem", textAlign: "right" }}>
+                            <strong style={{ color: "var(--success)" }}>₹{money(chit.commission_earned)}</strong>
+                            <span style={{ color: "var(--text-muted)", fontSize: "0.75rem" }}>commission</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {selectedChit && (
+                    <div style={{ border: "1px solid var(--panel-border)", borderRadius: "var(--radius-md)", padding: "1.25rem", background: "rgba(10, 15, 30, 0.35)" }}>
+                      <div className="flex-between mb-4" style={{ alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
+                        <div>
+                          <span className={`badge ${getChitStatusBadgeClass(selectedChit.status)}`}>
+                            {selectedChit.status === "PAYOUT_PENDING" ? "Payout Pending" : selectedChit.status}
+                          </span>
+                          <h3 style={{ marginTop: "0.75rem" }}>{selectedChit.group_name}</h3>
+                          <p className="view-subtitle">
+                            #{selectedChit.chit_id} | {getChitLabel(selectedChit)} | Starts {formatDate(selectedChit.start_date)}
+                          </p>
+                        </div>
+                        <button
+                          className="btn btn-primary"
+                          style={{ padding: "0.55rem 0.9rem", fontSize: "0.82rem" }}
+                          onClick={() => navigate(`/chits/${selectedChit.chit_id}`)}
+                        >
+                          View Details
+                        </button>
+                      </div>
+
+                      <div className="stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "1rem", marginBottom: "1.25rem" }}>
+                        <div style={{ border: "1px solid var(--panel-border)", borderRadius: "var(--radius-sm)", padding: "1rem", background: "rgba(255, 255, 255, 0.03)" }}>
+                          <span className="stat-label">Commission Earned</span>
+                          <span className="stat-value" style={{ color: "var(--success)", fontSize: "1.45rem" }}>
+                            ₹{money(selectedChit.commission_earned)}
+                          </span>
+                        </div>
+                        <div style={{ border: "1px solid var(--panel-border)", borderRadius: "var(--radius-sm)", padding: "1rem", background: "rgba(255, 255, 255, 0.03)" }}>
+                          <span className="stat-label">Payments Collected</span>
+                          <span className="stat-value" style={{ color: "var(--accent)", fontSize: "1.45rem" }}>
+                            ₹{money(selectedChit.total_collected)}
+                          </span>
+                        </div>
+                        <div style={{ border: "1px solid var(--panel-border)", borderRadius: "var(--radius-sm)", padding: "1rem", background: "rgba(255, 255, 255, 0.03)" }}>
+                          <span className="stat-label">Pending Installments</span>
+                          <span className="stat-value" style={{ color: "var(--danger)", fontSize: "1.45rem" }}>
+                            ₹{money(selectedChit.pending_installments)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
+                        <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+                          <h3 style={{ fontSize: "1rem" }}>Money Details</h3>
+                          <div className="preview-row"><span>Chit Value</span><strong>₹{money(selectedChit.chit_value)}</strong></div>
+                          <div className="preview-row"><span>Monthly Installment</span><strong>₹{money(selectedChit.monthly_installment)}</strong></div>
+                          <div className="preview-row"><span>Post-Availing Installment</span><strong>₹{money(selectedChit.post_availing_installment)}</strong></div>
+                          <div className="preview-row"><span>Reserve Fund</span><strong>₹{money(selectedChit.reserve_fund)}</strong></div>
+                          <div className="preview-row"><span>{selectedChit.type === "FIXED" ? "Payouts Released" : "Locked Payout Amount"}</span><strong>₹{money(selectedChit.type === "FIXED" ? selectedChit.total_payouts_released : selectedChit.locked_auction_amount)}</strong></div>
+                          {selectedChit.type === "FIXED" && <div className="preview-row"><span>Payouts Pending</span><strong>{Number(selectedChit.duration_months) - Number(selectedChit.released_payout_count || 0)}</strong></div>}
+                          <div className="preview-row">
+                            <span>{selectedChit.commission_model === "CF2_RESERVE" ? "Monthly Commission from Reserve" : selectedChit.commission_model === "MONTHLY_DEDUCTED" ? "Commission per Monthly Payout" : selectedChit.chit_format === "CF2" ? "One-Time Group Commission" : "Configured Commission"}</span>
+                            <strong>{selectedChit.configured_commission_amount == null ? "Not set" : `₹${money(selectedChit.configured_commission_amount)}`}</strong>
+                          </div>
+                          {(selectedChit.chit_format === "CF2" || selectedChit.commission_model === "MONTHLY_DEDUCTED") && <div className="preview-row"><span>Commission Pending</span><strong>{selectedChit.configured_commission_amount == null ? "Not set" : `₹${money(Math.max(0, Number(selectedChit.configured_commission_amount) * (["MONTHLY_DEDUCTED", "CF2_RESERVE"].includes(selectedChit.commission_model) ? Number(selectedChit.duration_months) : 1) - Number(selectedChit.commission_earned)))}`}</strong></div>}
+                        </div>
+
+                        <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+                          <h3 style={{ fontSize: "1rem" }}>Group Activity</h3>
+                          <div className="preview-row"><span>Members Joined</span><strong>{selectedChit.joined_members} / {selectedChit.total_members}</strong></div>
+                          <div className="preview-row"><span>Duration</span><strong>{selectedChit.duration_months} months</strong></div>
+                          <div className="preview-row"><span>Due Date</span><strong>Day {selectedChit.monthly_due_date}</strong></div>
+                          <div className="preview-row"><span>Grace Period</span><strong>{selectedChit.grace_period_days} days</strong></div>
+                          <div className="preview-row"><span>Payments Recorded</span><strong>{selectedChit.payment_count}</strong></div>
+                          <div className="preview-row"><span>On-time / Late</span><strong>{selectedChit.on_time_payments} / {selectedChit.late_payments}</strong></div>
+                          <div className="preview-row"><span>Defaulters</span><strong>{selectedChit.defaulter_count}</strong></div>
+                          <div className="preview-row"><span>Auctions Open / Completed</span><strong>{selectedChit.open_auction_count} / {selectedChit.completed_auction_count}</strong></div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Stats Block */}
             <div className="stats-grid">
               <div className="stat-card accent" onClick={() => navigate("/wallet")} style={{ cursor: "pointer" }}>
-                <span className="stat-label">Admin Commission Earnings</span>
+                <span className="stat-label">Admin Wallet Balance</span>
                 <span className="stat-value" style={{ color: "var(--accent)" }}>
                   ₹{wallet ? Number(wallet.balance).toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "0.00"}
                 </span>
                 <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
-                  5% organizer dues accumulated
+                  Includes commissions credited to your wallet
                 </span>
               </div>
 
@@ -210,8 +324,8 @@ function AdminDashboard() {
                             <span style={{ color: "var(--text-muted)" }}> / {chit.total_members}</span>
                           </td>
                           <td>
-                            <span className={`badge ${chit.status === "ACTIVE" ? "badge-success" : "badge-danger"}`}>
-                              {chit.status}
+                            <span className={`badge ${getChitStatusBadgeClass(chit.status)}`}>
+                              {chit.status === "PAYOUT_PENDING" ? "Payout Pending" : chit.status}
                             </span>
                           </td>
                           <td style={{ color: chit.defaulter_count > 0 ? "var(--danger)" : "var(--text-muted)" }}>
