@@ -1,5 +1,6 @@
 const express = require("express");
 const { authMiddleware } = require("../middleware/authMiddleware");
+const { requireVerifiedKyc } = require("../middleware/kycMiddleware");
 const {
   startAuction,
   placeBid,
@@ -11,7 +12,7 @@ const router = express.Router();
 
 router.post("/start", authMiddleware, startAuction);
 router.get("/:auctionId", authMiddleware, getAuctionDetails);
-router.post("/:auctionId/bids", authMiddleware, placeBid);
+router.post("/:auctionId/bids", authMiddleware, requireVerifiedKyc, placeBid);
 router.post("/:auctionId/calculate", authMiddleware, calculateAuctionResult);
 
 module.exports = router;

@@ -37,11 +37,6 @@ export const getKycStatus = async () => {
   return response.data;
 };
 
-export const submitKyc = async (data) => {
-  const response = await apiClient.post("/profile/kyc", data);
-  return response.data;
-};
-
 export const getKycDetails = async () => {
   const response = await apiClient.get("/profile/kyc");
   return response.data;
@@ -77,15 +72,9 @@ export const updateAdminChitDefaults = async (data) => {
   return response.data;
 };
 
-export const getPendingKycQueue = async () => {
-  const response = await apiClient.get("/profile/admin/kyc-queue");
-  return response.data;
-};
+export const simulateKyc = async (params) => (await apiClient.post("/profile/kyc/simulate", params)).data;
 
-export const reviewMemberKyc = async (data) => {
-  const response = await apiClient.post("/profile/admin/review-kyc", data);
-  return response.data;
-};
+export const getMemberVerification = async (phone) => (await apiClient.get("/profile/admin/member-verification", { params: { phone } })).data;
 
 export const getActiveSessions = async () => {
   const response = await apiClient.get("/profile/sessions");

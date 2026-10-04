@@ -531,42 +531,4 @@ exports.adminInitiatedReset = async (req, res) => {
   }
 };
 
-exports.submitKyc = async (req, res) => {
-  const userId = req.user?.id;
-  const { aadhar_number, pan_number } = req.body;
-
-  if (!userId) {
-    return res.status(401).json({ message: "Unauthorized" });
-  }
-
-  if (!aadhar_number || !pan_number) {
-    return res.status(400).json({ message: "Aadhar and PAN are required for KYC" });
-  }
-
-  const normalizedAadhar = String(aadhar_number).replace(/\s+/g, "");
-  const normalizedPan = String(pan_number).trim().toUpperCase();
-
-  if (!/^\d{12}$/.test(normalizedAadhar)) {
-    return res.status(400).json({ message: "Aadhar number must contain exactly 12 digits" });
-  }
-
-  if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(normalizedPan)) {
-    return res.status(400).json({ message: "PAN number format is invalid" });
-  }
-
-  try {
-    const [result] = await dbPromise.query(
-      "UPDATE users SET verification_status = 'VERIFIED' WHERE user_id = ?",
-      [userId]
-    );
-
-    if (result.affectedRows === 0) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    res.json({ message: "KYC verified successfully. You can now join chit groups." });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({ message: "Database error during KYC update" });
-  }
-};
+exports.submitKyc = (req, res) => res.status(410).json({ message: "Use DigiLocker to verify both Aadhaar and issued PAN. Format-only verification has been retired." });

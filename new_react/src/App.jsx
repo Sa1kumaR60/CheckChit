@@ -15,6 +15,7 @@ import WalletPage from "./pages/WalletPage";
 import MonthlyReport from "./pages/MonthlyReport";
 import ProfilePage from "./pages/ProfilePage";
 import KycCallbackPage from "./pages/KycCallbackPage";
+import KycSimulatorPage from "./pages/KycSimulatorPage";
 
 function App() {
   return (
@@ -24,6 +25,7 @@ function App() {
         <Route path="/register" element={<Register />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPasswordLink />} />
+        <Route path="/kyc/simulator" element={<ProtectedRoute><KycSimulatorPage /></ProtectedRoute>} />
         <Route
           path="/kyc/callback"
           element={

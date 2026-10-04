@@ -1,32 +1,11 @@
-const fs = require("fs");
-const path = require("path");
-const crypto = require("crypto");
 const sharp = require("sharp");
 const db = require("../db");
 const { encryptText, maskAccountNumber } = require("../services/encryptionService");
-const { saveAvatar, deleteAvatar, getAvatarUrl, savePrivateKycDocument } = require("../services/storageService");
+const { saveAvatar, deleteAvatar, getAvatarUrl } = require("../services/storageService");
 const { recordAuditLog } = require("../utils/auditLog");
+const { isEligible, configuration } = require("../services/kyc/kycPolicy");
 
 const dbPromise = db.promise();
-
-// Helper to calculate SHA-256 hash
-function sha256Hash(text) {
-  return crypto.createHash("sha256").update(String(text).trim().toUpperCase()).digest("hex");
-}
-
-// Mask PAN: ABCDE1234F -> ABCDE****F
-function maskPan(pan) {
-  const clean = String(pan).trim().toUpperCase();
-  if (clean.length < 10) return "ABCDE****F";
-  return clean.slice(0, 5) + "****" + clean.slice(9);
-}
-
-// Mask Aadhaar: 123456789012 -> XXXX-XXXX-9012
-function maskAadhaar(aadhaar) {
-  const clean = String(aadhaar).replace(/\D/g, "");
-  if (clean.length < 12) return "XXXX-XXXX-1234";
-  return "XXXX-XXXX-" + clean.slice(8);
-}
 
 /**
  * 1. Get Logged-in Profile Overview
@@ -46,8 +25,7 @@ exports.getProfile = async (req, res) => {
     if (!user) return res.status(404).json({ message: "User not found" });
 
     const [[kyc]] = await dbPromise.query(
-      `SELECT status, pan_number_masked, aadhaar_number_masked, rejection_reason, submitted_at, verified_at 
-       FROM user_kyc WHERE user_id = ?`,
+      "SELECT * FROM user_kyc WHERE user_id = ?",
       [userId]
     );
 
@@ -61,9 +39,10 @@ exports.getProfile = async (req, res) => {
     return res.status(200).json({
       user: {
         ...user,
+        verification_status: isEligible(kyc) && configuration().mode === "LIVE" ? "VERIFIED" : "PENDING",
         avatarUrl,
       },
-      kyc: kyc || { status: user.verification_status },
+      kyc: { eligible: isEligible(kyc), simulated: isEligible(kyc) && configuration().mode === "SIMULATED" },
       wallet: wallet || { balance: 0.0 },
     });
   } catch (error) {
@@ -228,181 +207,6 @@ exports.deleteAvatar = async (req, res) => {
   }
 };
 
-/**
- * 3. Submit Member KYC Credentials & Document Proof
- */
-exports.submitKyc = async (req, res) => {
-  try {
-    const userId = req.user?.id;
-    const { pan_number, aadhaar_number, id_document_base64, document_name } = req.body;
-
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-    if (!pan_number || !aadhaar_number) {
-      return res.status(400).json({ message: "PAN number and Aadhaar number are required." });
-    }
-
-    const cleanPan = String(pan_number).trim().toUpperCase();
-    const cleanAadhaar = String(aadhaar_number).replace(/\D/g, "");
-
-    if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(cleanPan)) {
-      return res.status(400).json({ message: "Invalid PAN number format (e.g. ABCDE1234F)." });
-    }
-    if (!/^\d{12}$/.test(cleanAadhaar)) {
-      return res.status(400).json({ message: "Aadhaar number must contain exactly 12 digits." });
-    }
-
-    const panHash = sha256Hash(cleanPan);
-    const aadhaarHash = sha256Hash(cleanAadhaar);
-
-    // Check uniqueness across other users
-    const [[dupPan]] = await dbPromise.query(
-      "SELECT user_id FROM user_kyc WHERE pan_number_hash = ? AND user_id <> ?",
-      [panHash, userId]
-    );
-    if (dupPan) return res.status(400).json({ message: "This PAN number is already registered to another account." });
-
-    const [[dupAadhaar]] = await dbPromise.query(
-      "SELECT user_id FROM user_kyc WHERE aadhaar_number_hash = ? AND user_id <> ?",
-      [aadhaarHash, userId]
-    );
-    if (dupAadhaar) return res.status(400).json({ message: "This Aadhaar number is already registered to another account." });
-
-    // Handle document storage
-    let docPath = "storage/private_kyc_docs/default-placeholder.pdf";
-    if (id_document_base64) {
-      const buffer = Buffer.from(id_document_base64.split(",")[1] || id_document_base64, "base64");
-      docPath = savePrivateKycDocument(buffer, document_name || "document.pdf");
-    }
-
-    const maskedPan = maskPan(cleanPan);
-    const maskedAadhaar = maskAadhaar(cleanAadhaar);
-
-    const connection = await dbPromise.getConnection();
-    await connection.beginTransaction();
-
-    try {
-      // Upsert user_kyc
-      const [kycRes] = await connection.query(
-        `INSERT INTO user_kyc (user_id, pan_number_masked, pan_number_hash, aadhaar_number_masked, aadhaar_number_hash, id_document_path, status)
-         VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
-         ON DUPLICATE KEY UPDATE 
-           pan_number_masked = VALUES(pan_number_masked),
-           pan_number_hash = VALUES(pan_number_hash),
-           aadhaar_number_masked = VALUES(aadhaar_number_masked),
-           aadhaar_number_hash = VALUES(aadhaar_number_hash),
-           id_document_path = VALUES(id_document_path),
-           status = 'PENDING',
-           rejection_reason = NULL,
-           submitted_at = CURRENT_TIMESTAMP`,
-        [userId, maskedPan, panHash, maskedAadhaar, aadhaarHash, docPath]
-      );
-
-      const [[currentKyc]] = await connection.query("SELECT kyc_id FROM user_kyc WHERE user_id = ?", [userId]);
-      const kycId = currentKyc.kyc_id;
-
-      // Update user verification_status to PENDING
-      await connection.query("UPDATE users SET verification_status = 'PENDING' WHERE user_id = ?", [userId]);
-
-      // Record immutable KYC history entry
-      await connection.query(
-        `INSERT INTO user_kyc_history (kyc_id, user_id, action_type, status, performed_by)
-         VALUES (?, ?, 'SUBMITTED', 'PENDING', ?)`,
-        [kycId, userId, userId]
-      );
-
-      await connection.commit();
-
-      await recordAuditLog(dbPromise, {
-        userId,
-        actionType: "KYC_SUBMITTED",
-        referenceType: "USER",
-        referenceId: userId,
-        details: { maskedPan, maskedAadhaar },
-      });
-
-      return res.status(200).json({ message: "KYC documents submitted successfully for Admin review." });
-    } catch (err) {
-      await connection.rollback();
-      throw err;
-    } finally {
-      connection.release();
-    }
-  } catch (error) {
-    console.error("Submit KYC Error:", error);
-    return res.status(500).json({ message: error.message || "Error submitting KYC" });
-  }
-};
-
-/**
- * 4. Get Current KYC Details & History Timeline
- */
-exports.getKycDetails = async (req, res) => {
-  try {
-    const userId = req.user?.id;
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-
-    const [[kyc]] = await dbPromise.query(
-      `SELECT kyc_id, user_id, pan_number_masked, aadhaar_number_masked, status, rejection_reason, submitted_at, verified_at 
-       FROM user_kyc WHERE user_id = ?`,
-      [userId]
-    );
-
-    if (!kyc) {
-      return res.status(200).json({ kyc: null, history: [] });
-    }
-
-    const [history] = await dbPromise.query(
-      `SELECT h.*, u.name AS actor_name 
-       FROM user_kyc_history h JOIN users u ON u.user_id = h.performed_by 
-       WHERE h.kyc_id = ? ORDER BY h.performed_at DESC`,
-      [kyc.kyc_id]
-    );
-
-    return res.status(200).json({ kyc, history });
-  } catch (error) {
-    console.error("Get KYC Details Error:", error);
-    return res.status(500).json({ message: "Error fetching KYC details" });
-  }
-};
-
-/**
- * 5. Private Authorized Endpoint to Stream KYC Document
- */
-exports.streamPrivateKycDocument = async (req, res) => {
-  try {
-    const userId = req.user?.id;
-    const { kycId } = req.params;
-
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-
-    const [[kycRecord]] = await dbPromise.query(
-      "SELECT kyc_id, user_id, id_document_path FROM user_kyc WHERE kyc_id = ?",
-      [kycId]
-    );
-
-    if (!kycRecord) return res.status(404).json({ message: "KYC document record not found" });
-
-    // Enforce Authorization: Only document owner or Admin can stream file
-    if (req.user.role !== "ADMIN" && Number(userId) !== Number(kycRecord.user_id)) {
-      return res.status(403).json({ message: "Forbidden: You do not have permission to view this document." });
-    }
-
-    const filePath = kycRecord.id_document_path;
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ message: "File not found on storage server" });
-    }
-
-    res.setHeader("Cache-Control", "private, no-store");
-    return res.sendFile(path.resolve(filePath));
-  } catch (error) {
-    console.error("Stream Document Error:", error);
-    return res.status(500).json({ message: "Error streaming document" });
-  }
-};
-
-/**
- * 6. Get & Update Notification Preferences
- */
 exports.getNotificationPreferences = async (req, res) => {
   try {
     const userId = req.user?.id;

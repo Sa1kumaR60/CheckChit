@@ -1,20 +1,18 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import KycVerificationPanel from "../components/KycVerificationPanel";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   getProfile,
   updateProfile,
   uploadAvatar,
   deleteAvatar,
-  submitKyc,
-  getKycDetails,
+  getKycStatus,
   getNotificationPreferences,
   updateNotificationPreferences,
   getAdminSettlementAccount,
   updateAdminSettlementAccount,
   getAdminChitDefaults,
   updateAdminChitDefaults,
-  getPendingKycQueue,
-  reviewMemberKyc,
   getActiveSessions,
   logoutSession,
   logoutOtherDevices,
@@ -23,12 +21,13 @@ import {
 import { clearAuthSession } from "../utils/authStorage";
 
 function ProfilePage() {
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [userProfile, setUserProfile] = useState(null);
   const [kycData, setKycData] = useState(null);
   const [kycHistory, setKycHistory] = useState([]);
   const [walletData, setWalletData] = useState(null);
-  const [activeTab, setActiveTab] = useState("personal");
+  const [activeTab, setActiveTab] = useState(searchParams.get("tab") === "kyc" ? "kyc" : "personal");
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState({ type: "", text: "" });
 
@@ -37,10 +36,6 @@ function ProfilePage() {
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [panNumber, setPanNumber] = useState("");
-  const [aadhaarNumber, setAadhaarNumber] = useState("");
-  const [idDocumentBase64, setIdDocumentBase64] = useState("");
-  const [docFileName, setDocFileName] = useState("");
 
   // Notification preferences
   const [notifPrefs, setNotifPrefs] = useState({
@@ -69,11 +64,6 @@ function ProfilePage() {
     default_late_fee_rate: 0.02,
   });
 
-  // Admin KYC Review Queue
-  const [kycQueue, setKycQueue] = useState([]);
-  const [selectedKycReview, setSelectedKycReview] = useState(null);
-  const [rejectionReason, setRejectionReason] = useState("");
-
   // Sessions State
   const [sessions, setSessions] = useState([]);
 
@@ -88,8 +78,8 @@ function ProfilePage() {
       setName(data.user.name);
       setWalletData(data.wallet);
 
-      const kycRes = await getKycDetails();
-      setKycData(kycRes.kyc);
+      const kycRes = await getKycStatus();
+      setKycData({ ...kycRes.kyc, configuration: kycRes.configuration });
       setKycHistory(kycRes.history || []);
 
       const prefs = await getNotificationPreferences();
@@ -105,8 +95,6 @@ function ProfilePage() {
         const defs = await getAdminChitDefaults();
         if (defs) setChitDefaults(defs);
 
-        const queue = await getPendingKycQueue();
-        if (queue) setKycQueue(queue);
       }
       setMessage({ type: "", text: "" });
     } catch (err) {
@@ -188,46 +176,12 @@ function ProfilePage() {
     }
   };
 
-  const handleFileUpload = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      alert("File size exceeds 2MB limit.");
-      return;
-    }
-    setDocFileName(file.name);
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setIdDocumentBase64(reader.result);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleSubmitKyc = async (e) => {
-    e.preventDefault();
-    try {
-      await submitKyc({
-        pan_number: panNumber,
-        aadhaar_number: aadhaarNumber,
-        id_document_base64: idDocumentBase64,
-        document_name: docFileName,
-      });
-      setMessage({ type: "success", text: "KYC credentials submitted successfully for Admin review." });
-      setPanNumber("");
-      setAadhaarNumber("");
-      setIdDocumentBase64("");
-      loadData();
-    } catch (err) {
-      setMessage({ type: "danger", text: err.response?.data?.message || "Failed to submit KYC." });
-    }
-  };
-
   const handleUpdateNotifPrefs = async (e) => {
     e.preventDefault();
     try {
       await updateNotificationPreferences(notifPrefs);
       setMessage({ type: "success", text: "Notification preferences saved!" });
-    } catch (err) {
+    } catch {
       setMessage({ type: "danger", text: "Failed to update notification preferences." });
     }
   };
@@ -248,25 +202,8 @@ function ProfilePage() {
     try {
       await updateAdminChitDefaults(chitDefaults);
       setMessage({ type: "success", text: "Global chit defaults updated!" });
-    } catch (err) {
+    } catch {
       setMessage({ type: "danger", text: "Failed to update defaults." });
-    }
-  };
-
-  const handleReviewKyc = async (decision) => {
-    if (!selectedKycReview) return;
-    try {
-      await reviewMemberKyc({
-        kycId: selectedKycReview.kyc_id,
-        decision,
-        rejectionReason,
-      });
-      alert(`KYC submission ${decision.toLowerCase()} successfully!`);
-      setSelectedKycReview(null);
-      setRejectionReason("");
-      loadData();
-    } catch (err) {
-      alert(err.response?.data?.message || "Error reviewing KYC");
     }
   };
 
@@ -276,7 +213,7 @@ function ProfilePage() {
       await logoutOtherDevices();
       alert("Logged out from all other devices successfully.");
       loadData();
-    } catch (err) {
+    } catch {
       alert("Failed to logout other devices.");
     }
   };
@@ -345,7 +282,7 @@ function ProfilePage() {
             </p>
             <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
               <span className={`badge badge-${userProfile?.verification_status === "VERIFIED" ? "success" : "warning"}`}>
-                KYC {userProfile?.verification_status}
+                KYC {kycData?.simulated ? "Simulation passed" : kycData?.eligible ? "Verified" : "Not verified"}
               </span>
               <span className="badge badge-accent">Merit Score: {userProfile?.merit_score}/100</span>
             </div>
@@ -412,7 +349,6 @@ function ProfilePage() {
           <button className={`btn ${activeTab === "personal" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("personal")}>Personal Info</button>
           <button className={`btn ${activeTab === "kyc" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("kyc")}>KYC & Verification</button>
           {isMember && <button className={`btn ${activeTab === "wallet" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("wallet")}>Wallet Summary</button>}
-          {!isMember && <button className={`btn ${activeTab === "kyc_queue" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("kyc_queue")}>KYC Review Queue ({kycQueue.length})</button>}
           {!isMember && <button className={`btn ${activeTab === "settlement" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("settlement")}>Settlement Account</button>}
           {!isMember && <button className={`btn ${activeTab === "defaults" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("defaults")}>Chit Defaults</button>}
           <button className={`btn ${activeTab === "notifications" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("notifications")}>Notification Preferences</button>
@@ -444,70 +380,7 @@ function ProfilePage() {
           </div>
         )}
 
-        {/* TAB 2: KYC & Verification */}
-        {activeTab === "kyc" && (
-          <div className="glass-card">
-            <h2 className="mb-4">KYC Identity Verification</h2>
-
-            {kycData && (
-              <div className={`alert ${kycData.status === 'VERIFIED' ? 'alert-success' : kycData.status === 'REVIEW_REQUIRED' ? 'alert-warning' : 'alert-accent'} mb-6`}>
-                <strong>Verification Status:</strong> {kycData.status} | <strong>Provider:</strong> {kycData.verification_provider || "NONE"}
-                {kycData.rejection_reason && <p style={{ color: "var(--danger)", margin: "0.5rem 0 0 0" }}>Details / Reason: {kycData.rejection_reason}</p>}
-                {kycData.aadhaar_number_masked && (
-                  <div style={{ marginTop: "0.5rem", fontSize: "0.85rem" }}>
-                    Masked Aadhaar: <strong>{kycData.aadhaar_number_masked}</strong>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {kycData?.status !== "VERIFIED" && (
-              <div className="glass-card mb-8" style={{ border: "1px solid var(--accent-light)", padding: "1.5rem", textAlign: "center" }}>
-                <h3 className="mb-2">Digital Identity Verification via DigiLocker</h3>
-                <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-                  Verify your identity instantly using government e-KYC (DigiLocker / API Setu).
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={async () => {
-                    try {
-                      const res = await initiateKyc();
-                      if (res.redirectUrl) {
-                        window.location.href = res.redirectUrl;
-                      }
-                    } catch (err) {
-                      const msg = err.response?.data?.message || err.message || "Failed to initiate DigiLocker verification.";
-                      alert(msg);
-                    }
-                  }}
-                  style={{ padding: "0.75rem 1.5rem", fontSize: "1rem" }}
-                >
-                  🔒 Start DigiLocker Identity Verification
-                </button>
-              </div>
-            )}
-
-            <h3 className="mb-3">KYC Timeline History</h3>
-            {kycHistory.length === 0 ? (
-              <p style={{ color: "var(--text-muted)" }}>No submission history records found.</p>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                {kycHistory.map((item) => (
-                  <div key={item.history_id} className="glass-card" style={{ padding: "0.75rem 1rem", margin: 0 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <strong>Action: {item.action_type} ({item.status})</strong>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>{new Date(item.performed_at).toLocaleString()}</span>
-                    </div>
-                    <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", margin: "0.25rem 0 0 0" }}>
-                      Performed By: {item.actor_name} {item.rejection_reason && `| Reason: ${item.rejection_reason}`}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        {activeTab === "kyc" && <KycVerificationPanel kyc={kycData} history={kycHistory} />}
 
         {/* TAB 3: Member Wallet Summary */}
         {activeTab === "wallet" && isMember && (
@@ -520,66 +393,6 @@ function ProfilePage() {
             <div className="btn-group">
               <button className="btn btn-primary" onClick={() => navigate("/wallet")}>Go to Full Wallet & Transactions Panel</button>
             </div>
-          </div>
-        )}
-
-        {/* TAB 4: Admin KYC Review Queue */}
-        {activeTab === "kyc_queue" && !isMember && (
-          <div className="glass-card">
-            <h2 className="mb-4">Pending Member KYC Submissions ({kycQueue.length})</h2>
-            {kycQueue.length === 0 ? (
-              <p style={{ color: "var(--text-muted)" }}>No pending KYC submissions to review.</p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Member Name</th>
-                      <th>Phone</th>
-                      <th>Masked PAN</th>
-                      <th>Masked Aadhaar</th>
-                      <th>Submitted At</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {kycQueue.map((item) => (
-                      <tr key={item.kyc_id}>
-                        <td>{item.name}</td>
-                        <td>{item.phone}</td>
-                        <td>{item.pan_number_masked}</td>
-                        <td>{item.aadhaar_number_masked}</td>
-                        <td>{new Date(item.submitted_at).toLocaleDateString()}</td>
-                        <td>
-                          <button className="btn btn-primary" style={{ padding: "0.3rem 0.6rem", fontSize: "0.8rem" }} onClick={() => setSelectedKycReview(item)}>
-                            Review Submission
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {/* Review Modal */}
-            {selectedKycReview && (
-              <div className="glass-card" style={{ marginTop: "1.5rem", border: "1px solid var(--accent)" }}>
-                <h3>Reviewing KYC for {selectedKycReview.name}</h3>
-                <p>PAN: <strong>{selectedKycReview.pan_number_masked}</strong> | Aadhaar: <strong>{selectedKycReview.aadhaar_number_masked}</strong></p>
-                
-                <div className="form-group mb-4">
-                  <label className="form-label">Rejection Reason (Mandatory if rejecting)</label>
-                  <input type="text" className="form-input" placeholder="e.g. Invalid document upload" value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} />
-                </div>
-
-                <div className="btn-group">
-                  <button className="btn btn-success" onClick={() => handleReviewKyc("VERIFIED")}>Approve & Verify KYC</button>
-                  <button className="btn btn-danger" onClick={() => handleReviewKyc("REJECTED")}>Reject KYC</button>
-                  <button className="btn btn-secondary" onClick={() => setSelectedKycReview(null)}>Cancel</button>
-                </div>
-              </div>
-            )}
           </div>
         )}
 

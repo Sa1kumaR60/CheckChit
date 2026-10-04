@@ -1,0 +1,61 @@
+name: Validate chit and KYC logic
+
+on:
+  push:
+    branches: [master, 'codex/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test-only-ci-password
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -ptest-only-ci-password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DB_HOST: 127.0.0.1
+      DB_USER: root
+      DB_PASSWORD: test-only-ci-password
+      NODE_ENV: test
+      KYC_PROVIDER: MOCK
+      KYC_LIVE_ENABLED: 'false'
+      JWT_SECRET: test-only-ci-signing-secret-not-used-for-production
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            new_react/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: backend
+      - run: npm run test:all:mysql
+        working-directory: backend
+      - run: npm run test:kyc:mysql
+        working-directory: backend
+      - run: npm ci
+        working-directory: new_react
+      - run: npm run build
+        working-directory: new_react
+      - name: Lint updated KYC and chit screens
+        working-directory: new_react
+        run: >-
+          npx --no-install eslint src/App.jsx src/components/KYCModal.jsx
+          src/components/KycVerificationPanel.jsx src/components/MemberVerificationLookup.jsx
+          src/components/ReserveSettlement.jsx src/pages/ChitDetailsPage.jsx
+          src/pages/CreateChit.jsx src/pages/KycCallbackPage.jsx
+          src/pages/KycSimulatorPage.jsx src/pages/ProfilePage.jsx

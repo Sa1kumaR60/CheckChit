@@ -6,15 +6,14 @@ const {
   createWizardChit,
   updateWizardChit,
   saveMonthlyRules,
-  configureMemberSlots,
   getFinancialSimulationPreview,
   activateChit,
-  claimInvitationByToken,
   getChits,
   getChitDetails,
   deleteChit,
   getInvitations,
 } = require("../controllers/chitController");
+const { configureMemberSlots, claimInvitationByToken, inviteMember } = require("../controllers/membershipController");
 
 const router = express.Router();
 
@@ -23,6 +22,7 @@ router.get("/", authMiddleware, getChits);
 router.get("/invitations/me", authMiddleware, getInvitations);
 router.post("/claim-invite", authMiddleware, claimInvitationByToken);
 router.post("/invitations/:invitationId/accept", authMiddleware, claimInvitationByToken);
+router.post("/:chitId/invite", authMiddleware, requireRole("ADMIN"), inviteMember);
 
 // Wizard endpoints (Admin)
 router.post("/wizard/create", authMiddleware, requireRole("ADMIN"), createWizardChit);

@@ -10,6 +10,10 @@ test("wizard rejects unfunded or stale schedules and preserves draft edits atomi
   try {
     const suffix = `${Date.now()}`;
     const [user] = await connection.query("INSERT INTO users (name, phone, email, password_hash, role) VALUES ('Wizard Test', ?, ?, 'test', 'ADMIN')", [suffix, `${suffix}@example.invalid`]);
+    await connection.query(`INSERT INTO user_kyc (user_id, status, verification_provider, verification_environment,
+      policy_version, aadhaar_verified, pan_verified, aadhaar_number_hash, pan_number_hash)
+      VALUES (?, 'VERIFIED', 'MOCK', 'SIMULATED', 2, 1, 1, ?, ?)`,
+      [user.insertId, 'a'.repeat(64), 'b'.repeat(64)]);
     db.promise = () => ({ getConnection: async () => ({
       query: connection.query.bind(connection),
       beginTransaction: () => connection.query("SAVEPOINT wizard_request"),
@@ -17,7 +21,7 @@ test("wizard rejects unfunded or stale schedules and preserves draft edits atomi
       rollback: () => connection.query("ROLLBACK TO SAVEPOINT wizard_request"), release() {},
     }), query: connection.query.bind(connection) });
     const call = async (handler, body = {}, chitId, requester = user.insertId) => {
-      const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+      const res = { code: 200, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
       await handler({ user: { id: requester, role: "ADMIN" }, params: { chitId }, body }, res);
       return res;
     };

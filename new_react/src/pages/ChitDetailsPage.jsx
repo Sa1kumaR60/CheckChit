@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { deleteChit, getChitDetails, inviteMember, releasePayout, setGroupCommission } from "../api/chitApi";
 import ReserveSettlement from "../components/ReserveSettlement";
 import { getRole } from "../utils/authStorage";
+import MemberVerificationLookup from "../components/MemberVerificationLookup";
 
 function ChitDetailsPage() {
   const navigate = useNavigate();
@@ -33,6 +34,7 @@ function ChitDetailsPage() {
     INACTIVE: "Group not active",
     COMMISSION_NOT_CONFIGURED: "Admin commission not set",
   };
+  const [inviteEligibility, setInviteEligibility] = useState(null);
 
   const loadDetails = useCallback(async () => {
     try {
@@ -92,12 +94,14 @@ function ChitDetailsPage() {
 
   const handleInvite = async (e) => {
     e.preventDefault();
-    if (!invitePhone) return;
+    if (!invitePhone || !inviteEligibility?.verified || inviteEligibility.phone !== invitePhone.trim()) return;
     setInviteLoading(true);
     try {
       await inviteMember(chitId, invitePhone);
       alert("Invitation sent successfully!");
       setInvitePhone("");
+      setInviteEligibility(null);
+      await loadDetails();
     } catch (error) {
       alert(error.response?.data?.message || "Failed to send invitation.");
     } finally {
@@ -367,17 +371,19 @@ function ChitDetailsPage() {
                 </div>
 
                 {role === "ADMIN" && (
-                  <form onSubmit={handleInvite} style={{ display: "flex", gap: "10px", marginBottom: "1rem" }}>
+                  <form onSubmit={handleInvite} style={{ display: "flex", gap: "10px", marginBottom: "1rem", flexWrap: "wrap" }}>
+                    <p style={{ width: "100%" }}>You and the member must both complete Aadhaar and issued PAN verification before an invitation can be sent.</p>
                     <input
                       type="text"
                       className="modern-input"
                       style={{ flex: 1 }}
                       placeholder="Enter member phone number to invite"
                       value={invitePhone}
-                      onChange={(e) => setInvitePhone(e.target.value)}
+                      onChange={(e) => { setInvitePhone(e.target.value); setInviteEligibility(null); }}
                       disabled={inviteLoading}
                     />
-                    <button type="submit" className="btn btn-primary" disabled={inviteLoading || !invitePhone}>
+                    <MemberVerificationLookup phone={invitePhone} onResult={setInviteEligibility} />
+                    <button type="submit" className="btn btn-primary" disabled={inviteLoading || !inviteEligibility?.verified || inviteEligibility.phone !== invitePhone.trim()}>
                       {inviteLoading ? "Inviting..." : "Send Invite"}
                     </button>
                   </form>
@@ -394,6 +400,7 @@ function ChitDetailsPage() {
                         <tr>
                           <th>Name</th>
                           <th>Phone</th>
+                          {role === "ADMIN" && <th>Identity verification</th>}
                           <th>{details.chit.type === "FIXED" ? "Payout Position" : "Auction Winner?"}</th>
                           <th className="text-right">Status</th>
                         </tr>
@@ -403,6 +410,7 @@ function ChitDetailsPage() {
                           <tr key={member.member_id}>
                             <td><strong>{member.name}</strong></td>
                             <td><code>{member.phone}</code></td>
+                            {role === "ADMIN" && <td>{member.kyc_verified ? member.kyc_simulated ? "Simulation passed" : "Verified" : "Not verified"}</td>}
                             <td>
                               {details.chit.type === "FIXED" ? (
                                 <span className="badge badge-primary">Month {member.assigned_month || "-"}</span>

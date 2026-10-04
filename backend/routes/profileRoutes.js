@@ -3,7 +3,7 @@ const router = express.Router();
 const { authMiddleware, requireRole } = require("../middleware/authMiddleware");
 const profileController = require("../controllers/profileController");
 const kycController = require("../controllers/kycController");
-const kycAdminController = require("../controllers/kycAdminController");
+const { getMemberVerificationStatus } = require("../controllers/kycAdminController");
 
 const multer = require("multer");
 const upload = multer({
@@ -19,14 +19,13 @@ router.delete("/avatar", authMiddleware, profileController.deleteAvatar);
 
 // Provider-Independent Digital KYC Routes
 router.post("/kyc/initiate", authMiddleware, kycController.initiateKycSession);
-router.get("/kyc/callback", authMiddleware, kycController.handleKycCallback);
 router.post("/kyc/callback", authMiddleware, kycController.handleKycCallback);
 router.get("/kyc/status", authMiddleware, kycController.getKycStatus);
+router.post("/kyc/simulate", authMiddleware, kycController.simulateKyc);
 
-// Existing Legacy/Manual KYC Routes (Preserved for manual admin upload if needed)
-router.post("/kyc", authMiddleware, profileController.submitKyc);
-router.get("/kyc", authMiddleware, profileController.getKycDetails);
-router.get("/kyc/document/:kycId", authMiddleware, profileController.streamPrivateKycDocument);
+// Compatibility reads use the same policy; all manual verification writes are retired.
+router.get("/kyc", authMiddleware, kycController.getKycStatus);
+router.post("/kyc", authMiddleware, (req, res) => res.status(410).json({ message: "Use DigiLocker to verify both Aadhaar and issued PAN. Manual submissions are no longer accepted." }));
 
 // Notification Preferences Routes
 router.get("/notification-preferences", authMiddleware, profileController.getNotificationPreferences);
@@ -47,7 +46,7 @@ router.put("/settlement-account", authMiddleware, requireRole("ADMIN"), profileC
 router.get("/chit-defaults", authMiddleware, requireRole("ADMIN"), profileController.getAdminChitDefaults);
 router.put("/chit-defaults", authMiddleware, requireRole("ADMIN"), profileController.updateAdminChitDefaults);
 
-router.get("/admin/kyc-queue", authMiddleware, requireRole("ADMIN"), kycAdminController.getPendingKycQueue);
-router.post("/admin/review-kyc", authMiddleware, requireRole("ADMIN"), kycAdminController.reviewMemberKyc);
+router.get("/admin/member-verification", authMiddleware, requireRole("ADMIN"), getMemberVerificationStatus);
+router.post("/admin/review-kyc", authMiddleware, requireRole("ADMIN"), (req, res) => res.status(410).json({ message: "KYC is automated through DigiLocker. Admins cannot change verification status." }));
 
 module.exports = router;

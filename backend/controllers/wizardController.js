@@ -1,5 +1,4 @@
 const db = require("../db");
-const crypto = require("crypto");
 const { normalizeWizardConfiguration } = require("../utils/wizardConfiguration");
 const { buildFixedChitSchedule, getChitFormat } = require("../utils/fixedChit");
 const { generateFinancialSimulation } = require("../services/ruleEngine");
@@ -117,43 +116,7 @@ const saveMonthlyRules = (req, res) => transact(req, res, async (connection) => 
   return { body: { message: "Monthly rules configured successfully", chit_id: chit.chit_id, simulation } };
 });
 
-const configureMemberSlots = (req, res) => transact(req, res, async (connection) => {
-  const chit = await loadDraft(connection, req);
-  await requireUnclaimedSlots(connection, chit.chit_id);
-  const entries = chit.type === "FIXED" ? req.body.slots : req.body.invitees;
-  if (!Array.isArray(entries) || entries.length !== Number(chit.total_members) || entries.some((entry) => !entry || typeof entry !== "object")) {
-    fail(`Exactly ${chit.total_members} member positions must be configured.`);
-  }
-  if (chit.type === "FIXED") {
-    const [rules] = await connection.query("SELECT * FROM chit_monthly_rules WHERE chit_id = ?", [chit.chit_id]);
-    assertFunded(buildFixedChitSchedule({ chit, monthlyRules: rules, slots: entries }));
-  }
-  await connection.query("DELETE FROM chit_invitations WHERE chit_id = ? AND status = 'PENDING'", [chit.chit_id]);
-  if (chit.type === "FIXED") await connection.query("DELETE FROM chit_member_slots WHERE chit_id = ?", [chit.chit_id]);
-  for (const entry of entries) {
-    const token = crypto.randomBytes(24).toString("hex");
-    const phone = typeof entry.invitee_phone === "string" ? entry.invitee_phone.trim() || null : null;
-    const email = typeof entry.invitee_email === "string" ? entry.invitee_email.trim() || null : null;
-    let userId = null;
-    if (phone || email) {
-      const [[user]] = await connection.query("SELECT user_id FROM users WHERE phone = ? OR email = ?", [phone || "", email || ""]);
-      userId = user?.user_id ?? null;
-    }
-    if (chit.type === "FIXED") {
-      await connection.query(
-        `INSERT INTO chit_member_slots (chit_id, assigned_month, member_name, invitee_phone, invitee_email, member_id, invitation_token, status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'INVITED')`,
-        [chit.chit_id, entry.assigned_month, entry.member_name || null, phone, email, userId, token]
-      );
-    }
-    await connection.query(
-      `INSERT INTO chit_invitations (chit_id, user_id, invitee_phone, invitee_email, invitation_token, status)
-       VALUES (?, ?, ?, ?, ?, 'PENDING')`, [chit.chit_id, userId, phone, email, token]
-    );
-  }
-  await connection.query("UPDATE chits SET status = 'WAITING_MEMBERS' WHERE chit_id = ?", [chit.chit_id]);
-  return { body: { message: "Member positions configured successfully", chit_id: chit.chit_id, status: "WAITING_MEMBERS" } };
-});
+const { configureMemberSlots } = require("./membershipController");
 
 const loadSimulation = async (connection, chit) => {
   const [rules] = await connection.query("SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number", [chit.chit_id]);

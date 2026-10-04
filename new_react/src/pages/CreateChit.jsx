@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import MemberVerificationLookup from "../components/MemberVerificationLookup";
 import {
   createWizardChit,
   updateWizardChit,
@@ -902,8 +903,8 @@ function CreateChit() {
             </h2>
             <p style={{ textAlign: "center", color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
               {form.type === "FIXED"
-                ? "Assign each member to a position. Position number is the guaranteed payout month."
-                : "Enter member invitee details to invite participants to this Auction Chit."}
+                ? "Assign registered, verified members to payout slots. Leave a slot empty to reserve it without sending an invitation."
+                : "Invite existing members who have completed Aadhaar and issued PAN verification."}
             </p>
 
             <form onSubmit={handleStep4Submit}>
@@ -941,6 +942,7 @@ function CreateChit() {
                               value={slot.invitee_phone}
                               onChange={(e) => handleSlotChange(idx, "invitee_phone", e.target.value)}
                             />
+                            <MemberVerificationLookup phone={slot.invitee_phone} />
                           </td>
                           <td>
                             <input
@@ -986,6 +988,7 @@ function CreateChit() {
                               value={inv.invitee_phone}
                               onChange={(e) => handleAuctionInviteChange(idx, "invitee_phone", e.target.value)}
                             />
+                            <MemberVerificationLookup phone={inv.invitee_phone} />
                           </td>
                           <td>
                             <input

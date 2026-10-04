@@ -5,87 +5,15 @@ const {
 const { buildFixedChitSchedule } = require("../utils/fixedChit");
 const { getFixedPayoutOverview } = require("../utils/fixedChitPayouts");
 const auditLog = require("../utils/auditLog");
+const { isEligible, configuration } = require("../services/kyc/kycPolicy");
 
 const dbPromise = db.promise();
 
-const { createWizardChit, updateWizardChit, saveMonthlyRules, configureMemberSlots, getFinancialSimulationPreview, activateChit } = require("./wizardController");
+const { createWizardChit, updateWizardChit, saveMonthlyRules, getFinancialSimulationPreview, activateChit } = require("./wizardController");
 
 /**
  * Claim Invitation / Slot by Token or Registered Phone
  */
-const claimInvitationByToken = async (req, res) => {
-  try {
-    const userId = req.user?.id;
-    const { token, invitationId } = { ...req.params, ...req.body };
-
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-
-    const [[user]] = await dbPromise.query("SELECT * FROM users WHERE user_id = ?", [userId]);
-    if (!user) return res.status(404).json({ message: "User not found" });
-
-    // Lookup invitation by invitation_id OR token OR user phone/email match
-    const [[invitation]] = await dbPromise.query(
-      `SELECT * FROM chit_invitations 
-       WHERE (invitation_id = ? OR invitation_token = ? OR invitee_phone = ? OR invitee_email = ? OR user_id = ?) 
-         AND status = 'PENDING' LIMIT 1`,
-      [invitationId || 0, token || "", user.phone, user.email, userId]
-    );
-
-    if (!invitation) {
-      return res.status(404).json({ message: "No pending invitation found for your account." });
-    }
-
-    // Mandatory KYC verification check before joining chit group
-    const [[userKyc]] = await dbPromise.query("SELECT status FROM user_kyc WHERE user_id = ?", [userId]);
-    if (!userKyc || userKyc.status !== "VERIFIED") {
-      return res.status(403).json({
-        message: "KYC verification is mandatory before joining a chit group. Please complete your identity verification in Profile.",
-        kycRequired: true,
-        requiresKyc: true,
-      });
-    }
-
-    const chitId = invitation.chit_id;
-
-    // Check if slot exists for Fixed Chit
-    const [[slot]] = await dbPromise.query(
-      "SELECT * FROM chit_member_slots WHERE chit_id = ? AND (invitation_token = ? OR invitee_phone = ? OR invitee_email = ? OR member_id = ?)",
-      [chitId, token || "", user.phone, user.email, userId]
-    );
-
-    const assignedMonth = slot ? slot.assigned_month : null;
-
-    // Join chit_members
-    await dbPromise.query(
-      `INSERT INTO chit_members (chit_id, member_id, assigned_month, status, unpaid_streak, total_missed_count, has_won_auction)
-       VALUES (?, ?, ?, 'ACCEPTED', 0, 0, 0)
-       ON DUPLICATE KEY UPDATE status = 'ACCEPTED', assigned_month = VALUES(assigned_month)`,
-      [chitId, userId, assignedMonth]
-    );
-
-    // Update invitation status
-    await dbPromise.query(
-      "UPDATE chit_invitations SET status = 'ACCEPTED', user_id = ? WHERE invitation_id = ?",
-      [userId, invitation.invitation_id]
-    );
-
-    if (slot) {
-      await dbPromise.query(
-        "UPDATE chit_member_slots SET status = 'ACCEPTED', member_id = ? WHERE slot_id = ?",
-        [userId, slot.slot_id]
-      );
-    }
-
-    return res.status(200).json({
-      message: "Invitation accepted successfully!",
-      chit_id: chitId,
-      assigned_month: assignedMonth,
-    });
-  } catch (error) {
-    return res.status(500).json({ message: error.message });
-  }
-};
-
 /**
  * Get All Chits for User/Admin with upgraded filters
  */
@@ -142,6 +70,15 @@ const getChitDetails = async (req, res) => {
 
     if (!chit) return res.status(404).json({ message: "Chit not found" });
 
+    const isOrganizer = req.user.role === "ADMIN" && Number(chit.admin_id) === Number(userId);
+    if (!isOrganizer) {
+      const [[access]] = await dbPromise.query(
+        `SELECT member_id FROM chit_members WHERE chit_id = ? AND member_id = ?
+         UNION SELECT user_id FROM chit_invitations WHERE chit_id = ? AND user_id = ? LIMIT 1`,
+        [chitId, userId, chitId, userId]);
+      if (!access) return res.status(403).json({ message: "Only the organizer and invited or enrolled members can view this group." });
+    }
+
     const [monthlyRules] = await dbPromise.query(
       "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
       [chitId]
@@ -160,6 +97,19 @@ const getChitDetails = async (req, res) => {
        WHERE cm.chit_id = ? ORDER BY cm.joined_at ASC`,
       [chitId]
     );
+
+    if (isOrganizer) {
+      const [verification] = await dbPromise.query(
+        "SELECT k.* FROM user_kyc k JOIN chit_members cm ON cm.member_id = k.user_id WHERE cm.chit_id = ?", [chitId]);
+      const byUser = new Map(verification.map(record => [record.user_id, record]));
+      for (const member of members) {
+        member.kyc_verified = isEligible(byUser.get(member.member_id));
+        member.kyc_simulated = configuration().mode === "SIMULATED";
+      }
+    }
+    if (!isOrganizer) for (const slot of slots) {
+      if (Number(slot.member_id) !== Number(userId)) delete slot.invitation_token;
+    }
 
     const [auctions] = await dbPromise.query(
       `SELECT a.*, u.name AS winner_name 
@@ -347,10 +297,8 @@ module.exports = {
   createWizardChit,
   updateWizardChit,
   saveMonthlyRules,
-  configureMemberSlots,
   getFinancialSimulationPreview,
   activateChit,
-  claimInvitationByToken,
   getChits,
   getChitDetails,
   deleteChit,
