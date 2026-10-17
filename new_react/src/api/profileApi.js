@@ -2,6 +2,10 @@ import apiClient from "./client";
 
 export const getProfile = async () => {
   const response = await apiClient.get("/profile");
+  if (response.data.user?.avatarUrl === "/api/profile/avatar") {
+    try { const image = await apiClient.get("/profile/avatar", { responseType: "blob" }); response.data.user.avatarUrl = URL.createObjectURL(image.data); }
+    catch { response.data.user.avatarUrl = null; }
+  }
   return response.data;
 };
 

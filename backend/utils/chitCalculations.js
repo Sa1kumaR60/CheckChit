@@ -102,9 +102,12 @@ const calculatePayoutDeductions = (estimatedPayout, pendingDues, nextInstallment
 };
 
 const getInstallmentDueDate = (startDate, installmentNumber) => {
-  const date = new Date(startDate);
-  date.setMonth(date.getMonth() + (Number(installmentNumber) - 1));
-  return date.toISOString().slice(0, 10);
+  const key = typeof startDate === 'string' ? startDate.slice(0, 10) : new Date(startDate).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const [year, month, day] = key.split('-').map(Number);
+  const target = new Date(Date.UTC(year, month - 1 + Number(installmentNumber) - 1, 1));
+  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  target.setUTCDate(Math.min(day, lastDay));
+  return target.toISOString().slice(0, 10);
 };
 
 const getDueInstallmentCount = (startDate, durationMonths, referenceDate = new Date()) => {

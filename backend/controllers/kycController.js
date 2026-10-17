@@ -45,7 +45,9 @@ exports.initiateKycSession = async (req, res) => {
 
     // Set 5-minute expiry window
     const connection = await dbPromise.getConnection();
+    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     await connection.beginTransaction();
+    await connection.query("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", [userId]);
 
     try {
       // Invalidate any existing open sessions for this user
@@ -81,7 +83,7 @@ exports.initiateKycSession = async (req, res) => {
         stateToken
       });
 
-      await recordAuditLog(dbPromise, {
+      await recordAuditLog(connection, {
         userId,
         actionType: "KYC_INITIATED",
         referenceType: "USER",
@@ -122,12 +124,14 @@ exports.handleKycCallback = async (req, res) => {
     }
 
     const connection = await dbPromise.getConnection();
+    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     await connection.beginTransaction();
+    await connection.query("SELECT user_id FROM users WHERE user_id = ? FOR UPDATE", [userId]);
 
     try {
       // 1. Fetch & Validate Session (IDOR & Replay & Expiry Checks)
       const [[session]] = await connection.query(
-        "SELECT session_id, user_id, provider, status, expires_at FROM kyc_verification_sessions WHERE state_token = ?",
+        "SELECT session_id, user_id, provider, status, expires_at FROM kyc_verification_sessions WHERE state_token = ? FOR UPDATE",
         [targetStateToken]
       );
 
@@ -185,11 +189,13 @@ exports.handleKycCallback = async (req, res) => {
       const provider = KycProviderFactory.getProvider(session.provider);
       const callbackUrl = process.env.DIGILOCKER_REDIRECT_URI || `${req.protocol}://${req.get("host")}/api/profile/kyc/callback`;
       
+      const [[demoUser]] = process.env.DEMO_MODE === "true" ? await connection.query("SELECT name FROM users WHERE user_id = ?", [userId]) : [[null]];
       const providerResult = await provider.processCallback({
         code,
         stateToken: targetStateToken,
         callbackUrl,
-        mockName: req.body.mockName || req.query.mockName
+        mockName: demoUser?.name || req.body.mockName || req.query.mockName,
+        mockUserId: userId
       });
 
       if (!providerResult.success) {
@@ -279,7 +285,7 @@ exports.handleKycCallback = async (req, res) => {
 
         await connection.commit();
 
-        await recordAuditLog(dbPromise, {
+        await recordAuditLog(connection, {
           userId,
           actionType: "KYC_VERIFIED",
           referenceType: "USER",
@@ -287,7 +293,7 @@ exports.handleKycCallback = async (req, res) => {
           details: { provider: session.provider, reasonCode: nameMatchResult.reasonCode }
         });
 
-        await dbPromise.query(
+        await connection.query(
           "INSERT INTO notifications (user_id, type, message) VALUES (?, 'KYC_STATUS', ?)",
           [userId, "Your identity verification has been successfully VERIFIED via DigiLocker! You can now join chit groups."]
         );
@@ -334,7 +340,7 @@ exports.handleKycCallback = async (req, res) => {
 
         await connection.commit();
 
-        await recordAuditLog(dbPromise, {
+        await recordAuditLog(connection, {
           userId,
           actionType: "KYC_REVIEW_REQUIRED",
           referenceType: "USER",
@@ -342,7 +348,7 @@ exports.handleKycCallback = async (req, res) => {
           details: { profileName, verifiedName: providerResult.verifiedName, reasonCode: nameMatchResult.reasonCode }
         });
 
-        await dbPromise.query(
+        await connection.query(
           "INSERT INTO notifications (user_id, type, message) VALUES (?, 'KYC_STATUS', ?)",
           [userId, "Your identity verification is under Admin Review due to a name format discrepancy."]
         );

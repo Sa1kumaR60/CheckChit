@@ -60,6 +60,8 @@ const sendReminder = async (req, res) => {
       return res.status(403).json({ message: "You do not manage this chit group" });
     }
 
+    const [[membership]] = await dbPromise.query('SELECT chit_member_id FROM chit_members WHERE chit_id = ? AND member_id = ?', [chitId,memberId]);
+    if (!membership) return res.status(403).json({ message: 'This member is not in this group.' });
     const message = `Admin reminder: Please clear your pending dues for Chit Group #${chitId} - ${chit.group_name} immediately to avoid further penalties.`;
 
     await dbPromise.query(

@@ -198,7 +198,7 @@ CREATE TABLE IF NOT EXISTS auctions (
   distributed_discount_amount DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   eligible_dividend_count INT NOT NULL DEFAULT 0,
   manually_approved_partial TINYINT(1) NOT NULL DEFAULT 0,
-  status ENUM('SCHEDULED', 'RUNNING', 'COMPLETED', 'CANCELLED') NOT NULL DEFAULT 'SCHEDULED',
+  status ENUM('SCHEDULED', 'OPEN', 'RUNNING', 'COMPLETED', 'CANCELLED') NOT NULL DEFAULT 'SCHEDULED',
   started_at TIMESTAMP NULL,
   closed_at DATETIME NULL,
   UNIQUE KEY uq_auction_installment (chit_id, installment_number),
@@ -218,6 +218,7 @@ CREATE TABLE IF NOT EXISTS bids (
   distribution_per_member DECIMAL(12, 2) NOT NULL,
   bid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_winner TINYINT(1) NOT NULL DEFAULT 0,
+  UNIQUE KEY uq_auction_member (auction_id, member_id),
   CONSTRAINT fk_bids_auction FOREIGN KEY (auction_id) REFERENCES auctions(auction_id) ON DELETE CASCADE,
   CONSTRAINT fk_bids_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id) ON DELETE CASCADE,
   CONSTRAINT fk_bids_member FOREIGN KEY (member_id) REFERENCES users(user_id) ON DELETE CASCADE

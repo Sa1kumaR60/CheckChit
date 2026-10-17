@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   createWizardChit,
@@ -50,7 +50,7 @@ function CreateChit() {
   const [simulationData, setSimulationData] = useState(null);
 
   // Derive initial rules & slots when total_members or duration_months changes
-  const initRulesAndSlots = (duration, members, chitVal, type) => {
+  const initRulesAndSlots = (duration, members, chitVal) => {
     const dur = Number(duration) || 10;
     const mem = Number(members) || 10;
     const val = Number(chitVal) || 100000;

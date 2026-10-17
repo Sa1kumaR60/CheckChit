@@ -49,9 +49,11 @@ const makePayment = async (req, res) => {
     });
 
     const connection = await dbPromise.getConnection();
+    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     await connection.beginTransaction();
 
     try {
+      await connection.query("SELECT chit_id FROM chits WHERE chit_id = ? FOR UPDATE", [chit_id]);
       const [[wallet]] = await connection.query("SELECT * FROM wallets WHERE user_id = ? FOR UPDATE", [memberId]);
       
       if (!wallet || wallet.balance < paymentBreakdown.totalPayable) {
@@ -142,13 +144,13 @@ const makePayment = async (req, res) => {
         );
       }
 
-      await upsertMonthlyPool(connection, chit, installment_number);
-
       const summary = await getMemberFinancialSummary(connection, chit, memberId);
       await connection.query(
         "UPDATE chit_members SET unpaid_streak = ?, status = ? WHERE chit_id = ? AND member_id = ?",
         [summary.unpaidCount, summary.isDefaulter ? "DEFAULTER" : "PAID_CURRENT", chit_id, memberId]
       );
+
+      await upsertMonthlyPool(connection, chit, installment_number);
 
       let meritScoreDelta = 0;
       if (paymentBreakdown.paymentStatus === 'PAID_ON_TIME') {
@@ -164,6 +166,7 @@ const makePayment = async (req, res) => {
         );
       }
 
+      await connection.query("INSERT INTO notifications (user_id, type, message) VALUES (?, 'PAYMENT_RECEIPT', ?)", [memberId, `Installment ${installment_number} paid for ${chit.group_name}. Amount: Rs.${paymentBreakdown.totalPayable}.`]);
       await connection.commit();
       connection.release();
 

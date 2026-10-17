@@ -1,3 +1,4 @@
+import useLiveRefresh from "../hooks/useLiveRefresh";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getAdminDashboard } from "../api/dashboardApi";
@@ -57,6 +58,8 @@ function AdminDashboard() {
 
   const money = (value) =>
     Number(value || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 });
+
+  useLiveRefresh(loadData);
 
   return (
     <div>

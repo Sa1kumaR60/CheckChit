@@ -1,8 +1,11 @@
+import useAppInfo from "../hooks/useAppInfo";
+import useLiveRefresh from "../hooks/useLiveRefresh";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getWalletDetails, addFunds } from "../api/walletApi";
 
 function WalletPage() {
+  const appInfo = useAppInfo();
   const navigate = useNavigate();
   const role = localStorage.getItem("role");
   const [wallet, setWallet] = useState(null);
@@ -90,8 +93,11 @@ function WalletPage() {
     }
   };
 
+  useLiveRefresh(loadWallet);
+
   return (
     <div>
+      {appInfo?.demo && <p className="alert alert-accent">All balances and deposits here are simulated demo money. No bank account is charged.</p>}
       {/* Top Navbar */}
       <nav className="navbar">
         <div className="nav-brand">🪙 Smart Chit Fund</div>

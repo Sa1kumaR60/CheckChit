@@ -16,9 +16,12 @@ import MonthlyReport from "./pages/MonthlyReport";
 import ProfilePage from "./pages/ProfilePage";
 import KycCallbackPage from "./pages/KycCallbackPage";
 
+import AppStatus from "./components/AppStatus";
+
 function App() {
   return (
     <BrowserRouter>
+      <AppStatus />
       <Routes>
         <Route path="/" element={<Login />} />
         <Route path="/register" element={<Register />} />

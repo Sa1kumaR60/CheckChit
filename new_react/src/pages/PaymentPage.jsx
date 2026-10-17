@@ -1,3 +1,4 @@
+import useLiveRefresh from "../hooks/useLiveRefresh";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getChits, sendReminder } from "../api/chitApi";
@@ -66,6 +67,12 @@ function PaymentPage() {
       setPaymentStatus(null);
     }
   };
+
+  useLiveRefresh(async () => {
+    await loadChits();
+    if (selectedChitId) await loadPaymentStatus(selectedChitId);
+    if (role === "MEMBER") await fetchWallet();
+  });
 
   const handleChitChange = async (event) => {
     const chitId = event.target.value;

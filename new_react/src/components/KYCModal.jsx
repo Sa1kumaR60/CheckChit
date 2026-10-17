@@ -1,7 +1,9 @@
+import useAppInfo from "../hooks/useAppInfo";
 import { useState } from "react";
 import { initiateKyc } from "../api/profileApi";
 
-function KYCModal({ onClose, onSuccess }) {
+function KYCModal({ onClose }) {
+  const appInfo = useAppInfo();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -40,7 +42,7 @@ function KYCModal({ onClose, onSuccess }) {
             onClick={handleStartDigiLocker}
             style={{ padding: "0.85rem", fontSize: "1rem", fontWeight: "600", display: "flex", justifyContent: "center", alignItems: "center", gap: "0.5rem" }}
           >
-            {loading ? "Connecting to DigiLocker..." : "🔒 Verify Identity via DigiLocker"}
+            {loading ? "Connecting to DigiLocker..." : (appInfo?.demo ? "Complete Demo Verification" : "🔒 Verify Identity via DigiLocker")}
           </button>
         </div>
 

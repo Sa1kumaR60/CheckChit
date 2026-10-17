@@ -1,3 +1,4 @@
+import useLiveRefresh from "../hooks/useLiveRefresh";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { getChitDetails, inviteMember } from "../api/chitApi";
@@ -60,6 +61,8 @@ function ChitDetailsPage() {
         return <span className="badge badge-primary">{status}</span>;
     }
   };
+
+  useLiveRefresh(loadDetails);
 
   return (
     <div>

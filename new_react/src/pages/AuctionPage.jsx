@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import useLiveRefresh from "../hooks/useLiveRefresh";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getChitDetails, getChits } from "../api/chitApi";
 import {
@@ -21,6 +22,7 @@ function AuctionPage() {
   const [allowPartialCollection, setAllowPartialCollection] = useState(false);
   const [partialApprovalReason, setPartialApprovalReason] = useState("");
   const [loading, setLoading] = useState(false);
+  const selection = useRef(null);
 
   const selectedPool = useMemo(() => {
     if (!selectedDetails?.collection_pools?.length) {
@@ -94,6 +96,7 @@ function AuctionPage() {
   const loadAuction = async (auctionId) => {
     try {
       const data = await getAuctionDetails(auctionId);
+      if (String(data.auction.chit_id) !== String(selection.current)) return;
       setAuction(data.auction);
       setBids(data.bids);
     } catch (error) {
@@ -101,8 +104,19 @@ function AuctionPage() {
     }
   };
 
+  useLiveRefresh(async () => {
+    await loadChits();
+    if (!selectedChit) return;
+    const details = await getChitDetails(selectedChit.chit_id);
+    if (String(selection.current) !== String(selectedChit.chit_id)) return;
+    setSelectedDetails(details);
+    const target = details.auctions.find(entry => entry.status === "OPEN") || details.auctions[0];
+    if (target) await loadAuction(target.auction_id);
+  }, { interval: 3000 });
+
   const handleChitSelect = async (event) => {
     const chosen = chits.find((chit) => String(chit.chit_id) === event.target.value);
+    selection.current = chosen?.chit_id || null;
     setSelectedChit(chosen || null);
     setSelectedDetails(null);
     setAuction(null);
@@ -113,7 +127,7 @@ function AuctionPage() {
       try {
         const details = await getChitDetails(chosen.chit_id);
         setSelectedDetails(details);
-        const openAuction = details.auctions.find((entry) => entry.status === "OPEN");
+        const openAuction = details.auctions.find((entry) => entry.status === "OPEN") || details.auctions[0];
 
         if (openAuction) {
           await loadAuction(openAuction.auction_id);
@@ -486,7 +500,7 @@ function AuctionPage() {
                       <div>
                         <div className="flex-gap-2">
                           <strong>{bid.member_name}</strong>
-                          {bid.is_winner && <span className="badge badge-success">Winner</span>}
+                          {Number(bid.is_winner) === 1 && <span className="badge badge-success">Winner</span>}
                         </div>
                         <p style={{ fontSize: "0.8rem", color: "var(--text-secondary)", marginTop: "0.25rem" }}>
                           Est. Payout: <strong>₹{Number(bid.estimated_payout).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</strong>

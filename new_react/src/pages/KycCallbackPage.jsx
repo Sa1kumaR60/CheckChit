@@ -1,8 +1,10 @@
+import useAppInfo from "../hooks/useAppInfo";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { processKycCallback } from "../api/profileApi";
 
 function KycCallbackPage() {
+  const appInfo = useAppInfo();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [statusState, setStatusState] = useState({
@@ -87,7 +89,7 @@ function KycCallbackPage() {
         {!statusState.loading && statusState.status === "VERIFIED" && (
           <div style={{ margin: "1.5rem 0", textAlign: "center" }}>
             <div style={{ fontSize: "3rem", marginBottom: "1rem" }}>✅</div>
-            <h3 style={{ color: "#10B981" }}>Identity Verified Successfully!</h3>
+            <h3 style={{ color: "#10B981" }}>{appInfo?.demo ? "Demo Verification Complete" : "Identity Verified Successfully!"}</h3>
             <p style={{ color: "var(--text-secondary)", marginTop: "0.5rem" }}>
               Your digital e-KYC status is active. You are eligible to join chit groups.
             </p>

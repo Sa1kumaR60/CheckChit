@@ -1,52 +1,16 @@
-const express = require("express");
-const cors = require("cors");
-require("dotenv").config();
-
-const db = require("./db");
-
-const authRoutes = require("./routes/authRoutes");
-const chitRoutes = require("./routes/chitRoutes");
-const paymentRoutes = require("./routes/paymentRoutes");
-const auctionRoutes = require("./routes/auctionRoutes");
-const dashboardRoutes = require("./routes/dashboardRoutes");
-const walletRoutes = require("./routes/walletRoutes");
-const notificationRoutes = require("./routes/notificationRoutes");
-const profileRoutes = require("./routes/profileRoutes");
-const { initCronJobs } = require("./services/cronService");
-
-const path = require("path");
-
-const app = express();
-
-app.use(cors({
-  origin: function(origin, callback) {
-    // Allow any origin for local development testing
-    callback(null, true);
-  },
-  credentials: true
-}));
-app.use(express.json({ limit: "1mb" }));
-
-// Static uploads route for avatar media
-app.use("/uploads", express.static(path.join(__dirname, "uploads"), { dotfiles: "ignore", index: false }));
-
-app.use("/api/auth", authRoutes);
-app.use("/api/chits", chitRoutes);
-app.use("/api/payments", paymentRoutes);
-app.use("/api/auctions", auctionRoutes);
-app.use("/api/dashboard", dashboardRoutes);
-app.use("/api/wallets", walletRoutes);
-app.use("/api/notifications", notificationRoutes);
-app.use("/api/profile", profileRoutes);
-
-app.get("/", (req, res) => {
-  res.send("Chit Fund Backend Running");
-});
-
-const PORT = process.env.PORT || 5000;
-
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-  // Initialize scheduled tasks
+require('dotenv').config();
+const http = require('node:http');
+const db = require('./db');
+const { createApp } = require('./app');
+const { attachLiveUpdates } = require('./services/liveUpdates');
+const { initCronJobs } = require('./services/cronService');
+const app = createApp();
+const server = http.createServer(app);
+app.locals.live = attachLiveUpdates(server, db.promise());
+server.listen(Number(process.env.PORT || 5000), process.env.HOST || '0.0.0.0', () => {
+  console.log(`Smart Chit Fund running on port ${server.address().port}${process.env.DEMO_MODE === 'true' ? ' — simulated family demo' : ''}`);
   initCronJobs();
 });
+function stop() { app.locals.live.close(); server.close(() => { db.end(() => process.exit(0)); }); setTimeout(() => process.exit(0), 5000).unref(); }
+process.on('SIGINT', stop);
+process.on('SIGTERM', stop);

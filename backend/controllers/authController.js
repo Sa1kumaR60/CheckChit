@@ -31,7 +31,7 @@ exports.register = async (req, res) => {
     const [[adminCountRow]] = await dbPromise.query(
       "SELECT COUNT(*) AS admin_count FROM users WHERE role = 'ADMIN'"
     );
-    const allowPublicAdminRegistration = process.env.ALLOW_PUBLIC_ADMIN_REGISTRATION === "true";
+    const allowPublicAdminRegistration = process.env.ALLOW_PUBLIC_ADMIN_REGISTRATION === "true" || process.env.DEMO_MODE === "true";
     const normalizedRole =
       requestedRole === "ADMIN" &&
       (allowPublicAdminRegistration || Number(adminCountRow.admin_count) === 0)
@@ -66,10 +66,13 @@ exports.register = async (req, res) => {
       const userId = result.insertId;
 
       await connection.query(
-        "INSERT INTO wallets (user_id, balance) VALUES (?, 0.00)",
-        [userId]
+        "INSERT INTO wallets (user_id, balance) VALUES (?, ?)",
+        [userId, process.env.DEMO_MODE === "true" ? 10000 : 0]
       );
 
+      if (process.env.DEMO_MODE === "true") {
+        await connection.query("INSERT INTO transactions (wallet_id, amount, type, reference_type, description) SELECT wallet_id, 10000, 'DEPOSIT', 'SYSTEM', 'Simulated welcome funds — no real money' FROM wallets WHERE user_id = ?", [userId]);
+      }
       await connection.commit();
       res.json({
         message: "User registered successfully",
@@ -91,41 +94,16 @@ exports.register = async (req, res) => {
   }
 };
 
-exports.login = (req, res) => {
+exports.login = async (req, res) => {
   const { phone, password } = req.body;
-
-  const sql = "SELECT * FROM users WHERE phone = ?";
-
-  db.query(sql, [phone], async (err, results) => {
-    if (err) return res.status(500).json({ message: "Database error" });
-
-    if (results.length === 0)
-      return res.status(401).json({ message: "User not found" });
-
-    const user = results[0];
-
-    const match = await bcrypt.compare(password, user.password_hash);
-
-    if (!match)
-      return res.status(401).json({ message: "Invalid password" });
-
-    const userId = user.user_id || user.id;
-    const normalizedRole = String(user.role || "").toUpperCase();
-    const tokenVersion = Number(user.token_version || 0);
-
-    const token = jwt.sign(
-      { id: userId, role: normalizedRole, token_version: tokenVersion },
-      process.env.JWT_SECRET,
-      { expiresIn: "1d" }
-    );
-
-    res.json({
-      message: "Login successful",
-      token,
-      role: normalizedRole,
-      user_id: userId,
-    });
-  });
+  if (typeof phone !== 'string' || typeof password !== 'string' || password.length > 200) return res.status(400).json({ message: 'Enter your phone number and password.' });
+  try {
+    const [[user]] = await dbPromise.query('SELECT * FROM users WHERE phone = ?', [phone.trim()]);
+    if (!user || user.account_status !== 'ACTIVE' || !await bcrypt.compare(password, user.password_hash)) return res.status(401).json({ message: 'Invalid phone or password.' });
+    const token = jwt.sign({ id: user.user_id, role: user.role, token_version: Number(user.token_version), jti: crypto.randomUUID() }, process.env.JWT_SECRET, { expiresIn: '1d' });
+    await dbPromise.query('INSERT INTO user_sessions (user_id, session_token_hash, device_info, ip_address, token_version) VALUES (?, ?, ?, ?, ?)', [user.user_id, hashToken(token), String(req.headers['user-agent'] || 'Browser').slice(0,255), String(req.ip || '').slice(0,45), user.token_version]);
+    return res.json({ message: 'Login successful', token, role: user.role, user_id: user.user_id, name: user.name });
+  } catch { return res.status(500).json({ message: 'Unable to sign in. Please try again.' }); }
 };
 
 /**
@@ -149,7 +127,7 @@ exports.requestPasswordReset = async (req, res) => {
 
     // Lookup user
     const [[user]] = await dbPromise.query(
-      "SELECT user_id, name, phone, email FROM users WHERE phone = ? OR email = ?",
+      "SELECT user_id, name, phone, email, role FROM users WHERE phone = ? OR email = ?",
       [cleanId, cleanId]
     );
 
@@ -166,6 +144,7 @@ exports.requestPasswordReset = async (req, res) => {
       return res.status(200).json(genericResponse);
     }
 
+    if (process.env.DEMO_MODE === 'true' && user.role === 'ADMIN') return res.status(403).json({ message: 'Use your private organizer login record for this demo.' });
     const expiryMinutes = parseInt(process.env.RESET_EXPIRY_MINUTES, 10) || 15;
     const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
 
@@ -189,7 +168,7 @@ exports.requestPasswordReset = async (req, res) => {
         [user.user_id, hashedToken, expiresAt, clientIp]
       );
 
-      const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
+      const frontendUrl = process.env.DEMO_MODE === "true" ? "" : process.env.FRONTEND_URL || "http://localhost:5173";
       const resetUrl = `${frontendUrl}/reset-password?token=${rawToken}`;
 
       await notificationService.sendPasswordResetLink({
@@ -227,7 +206,7 @@ exports.requestPasswordReset = async (req, res) => {
     });
 
     const responsePayload = { ...genericResponse };
-    if (process.env.NODE_ENV !== 'production') {
+    if (process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE !== 'true') {
       if (isEmail && rawToken) {
         responsePayload.dev_link = `${process.env.FRONTEND_URL || "http://localhost:5173"}/reset-password?token=${rawToken}`;
       } else if (!isEmail && rawOtp) {

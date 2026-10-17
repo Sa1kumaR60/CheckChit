@@ -29,6 +29,7 @@ router.post("/wizard/:chitId/activate", authMiddleware, requireRole("ADMIN"), ac
 
 // Backward compatible creation endpoint
 router.post("/", authMiddleware, requireRole("ADMIN"), createWizardChit);
+router.post("/:chitId/invite", authMiddleware, requireRole("ADMIN"), require("../controllers/chitController").inviteMember);
 router.get("/:chitId", authMiddleware, getChitDetails);
 
 module.exports = router;

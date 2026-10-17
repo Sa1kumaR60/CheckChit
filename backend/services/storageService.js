@@ -2,8 +2,8 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-const UPLOADS_BASE_DIR = path.join(__dirname, "../uploads");
-const PRIVATE_KYC_DIR = path.join(__dirname, "../storage/private_kyc_docs");
+const UPLOADS_BASE_DIR = process.env.DEMO_MODE === "true" ? path.join(process.env.DEMO_STORAGE_ROOT, "uploads") : path.join(__dirname, "../uploads");
+const PRIVATE_KYC_DIR = process.env.DEMO_MODE === "true" ? path.join(process.env.DEMO_STORAGE_ROOT, "private_kyc_docs") : path.join(__dirname, "../storage/private_kyc_docs");
 
 // Ensure base directories exist
 if (!fs.existsSync(UPLOADS_BASE_DIR)) {
@@ -70,9 +70,7 @@ function getAvatarUrl(avatarKey) {
   if (avatarKey.startsWith("http://") || avatarKey.startsWith("https://")) {
     return avatarKey;
   }
-  const baseUrl = process.env.APP_URL || "http://localhost:5000";
-  const cleanKey = avatarKey.replace(/^[\/\\]+/, "").replace(/\\/g, "/");
-  return `${baseUrl}/uploads/${cleanKey}`;
+  return "/api/profile/avatar";
 }
 
 /**
@@ -96,4 +94,5 @@ module.exports = {
   getAvatarUrl,
   savePrivateKycDocument,
   PRIVATE_KYC_DIR,
+  UPLOADS_BASE_DIR,
 };

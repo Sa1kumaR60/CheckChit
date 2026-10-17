@@ -14,6 +14,7 @@ const upload = multer({
 // Member & Shared Profile Routes
 router.get("/", authMiddleware, profileController.getProfile);
 router.put("/", authMiddleware, profileController.updateProfile);
+router.get("/avatar", authMiddleware, profileController.readAvatar);
 router.post("/avatar", authMiddleware, upload.single("avatar"), profileController.uploadAvatar);
 router.delete("/avatar", authMiddleware, profileController.deleteAvatar);
 

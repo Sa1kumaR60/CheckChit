@@ -1,6 +1,6 @@
 const { roundCurrency } = require("./chitCalculations");
 
-const COUNTED_MEMBER_STATUSES = ["JOINED", "ACTIVE", "PAID_CURRENT", "DEFAULTER", "COMPLETED"];
+const COUNTED_MEMBER_STATUSES = ["ACCEPTED", "VERIFIED", "ACTIVE", "PAID_CURRENT", "LATE_PAYMENT", "DEFAULTER", "COMPLETED"];
 const AUCTION_MEMBER_STATUSES = ["ACTIVE", "PAID_CURRENT"];
 
 const statusPlaceholders = (statuses) => statuses.map(() => "?").join(", ");
@@ -144,7 +144,6 @@ const getPaidEligibleMembers = async (db, chitId, installmentNumber, excludedMem
 
   if (excludedMemberId) {
     exclusionClause = "AND cm.member_id <> ?";
-    params.push(Number(excludedMemberId));
   }
 
   const [members] = await db.query(

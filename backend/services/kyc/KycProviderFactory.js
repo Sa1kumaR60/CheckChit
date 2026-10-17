@@ -11,7 +11,7 @@ class KycProviderFactory {
     const providerName = overrideProvider || process.env.KYC_PROVIDER || "MOCK";
 
     // Guard 1: Prevent MOCK provider in production
-    if (isProduction && providerName === "MOCK") {
+    if (isProduction && providerName.toUpperCase() === "MOCK") {
       throw new Error("FATAL SECURITY VIOLATION: Mock KYC provider cannot be enabled in production mode!");
     }
 

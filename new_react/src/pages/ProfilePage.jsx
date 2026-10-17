@@ -1,3 +1,6 @@
+import useLiveRefresh from "../hooks/useLiveRefresh";
+import { getWalletDetails } from "../api/walletApi";
+import useAppInfo from "../hooks/useAppInfo";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -5,7 +8,7 @@ import {
   updateProfile,
   uploadAvatar,
   deleteAvatar,
-  submitKyc,
+  initiateKyc,
   getKycDetails,
   getNotificationPreferences,
   updateNotificationPreferences,
@@ -22,6 +25,7 @@ import {
 } from "../api/profileApi";
 
 function ProfilePage() {
+  const appInfo = useAppInfo();
   const navigate = useNavigate();
   const [userProfile, setUserProfile] = useState(null);
   const [kycData, setKycData] = useState(null);
@@ -36,10 +40,6 @@ function ProfilePage() {
   const [avatarFile, setAvatarFile] = useState(null);
   const [avatarPreview, setAvatarPreview] = useState(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [panNumber, setPanNumber] = useState("");
-  const [aadhaarNumber, setAadhaarNumber] = useState("");
-  const [idDocumentBase64, setIdDocumentBase64] = useState("");
-  const [docFileName, setDocFileName] = useState("");
 
   // Notification preferences
   const [notifPrefs, setNotifPrefs] = useState({
@@ -78,6 +78,11 @@ function ProfilePage() {
 
   // Deactivation state
   const [deactivateReason, setDeactivateReason] = useState("");
+
+  useEffect(() => {
+    const url = userProfile?.avatarUrl;
+    return () => { if (url?.startsWith("blob:")) URL.revokeObjectURL(url); };
+  }, [userProfile?.avatarUrl]);
 
   const loadData = async () => {
     setLoading(true);
@@ -187,46 +192,12 @@ function ProfilePage() {
     }
   };
 
-  const handleFileUpload = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      alert("File size exceeds 2MB limit.");
-      return;
-    }
-    setDocFileName(file.name);
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setIdDocumentBase64(reader.result);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleSubmitKyc = async (e) => {
-    e.preventDefault();
-    try {
-      await submitKyc({
-        pan_number: panNumber,
-        aadhaar_number: aadhaarNumber,
-        id_document_base64: idDocumentBase64,
-        document_name: docFileName,
-      });
-      setMessage({ type: "success", text: "KYC credentials submitted successfully for Admin review." });
-      setPanNumber("");
-      setAadhaarNumber("");
-      setIdDocumentBase64("");
-      loadData();
-    } catch (err) {
-      setMessage({ type: "danger", text: err.response?.data?.message || "Failed to submit KYC." });
-    }
-  };
-
   const handleUpdateNotifPrefs = async (e) => {
     e.preventDefault();
     try {
       await updateNotificationPreferences(notifPrefs);
       setMessage({ type: "success", text: "Notification preferences saved!" });
-    } catch (err) {
+    } catch {
       setMessage({ type: "danger", text: "Failed to update notification preferences." });
     }
   };
@@ -247,7 +218,7 @@ function ProfilePage() {
     try {
       await updateAdminChitDefaults(chitDefaults);
       setMessage({ type: "success", text: "Global chit defaults updated!" });
-    } catch (err) {
+    } catch {
       setMessage({ type: "danger", text: "Failed to update defaults." });
     }
   };
@@ -275,7 +246,7 @@ function ProfilePage() {
       await logoutOtherDevices();
       alert("Logged out from all other devices successfully.");
       loadData();
-    } catch (err) {
+    } catch {
       alert("Failed to logout other devices.");
     }
   };
@@ -291,6 +262,13 @@ function ProfilePage() {
       alert(err.response?.data?.message || "Cannot deactivate account at this time.");
     }
   };
+
+  useLiveRefresh(async () => {
+    if (activeTab === 'kyc') { const result = await getKycDetails(); setKycData(result.kyc); setKycHistory(result.history || []); }
+    if (activeTab === 'wallet') { const result = await getWalletDetails(); setWalletData(result.wallet); }
+    if (activeTab === 'security') setSessions(await getActiveSessions());
+    if (activeTab === 'kyc_queue') setKycQueue(await getPendingKycQueue());
+  });
 
   if (loading) {
     return <div className="glass-container text-center" style={{ padding: "4rem 0" }}>Loading Profile...</div>;
@@ -462,9 +440,9 @@ function ProfilePage() {
 
             {kycData?.status !== "VERIFIED" && (
               <div className="glass-card mb-8" style={{ border: "1px solid var(--accent-light)", padding: "1.5rem", textAlign: "center" }}>
-                <h3 className="mb-2">Digital Identity Verification via DigiLocker</h3>
+                <h3 className="mb-2">{appInfo?.demo ? "Demo Identity Verification" : "Digital Identity Verification via DigiLocker"}</h3>
                 <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-                  Verify your identity instantly using government e-KYC (DigiLocker / API Setu).
+                  {appInfo?.demo ? "This creates a fictional demo identity. No Aadhaar, PAN or government account is needed." : "Verify your identity using DigiLocker / API Setu."}
                 </p>
                 <button
                   type="button"
@@ -482,7 +460,7 @@ function ProfilePage() {
                   }}
                   style={{ padding: "0.75rem 1.5rem", fontSize: "1rem" }}
                 >
-                  🔒 Start DigiLocker Identity Verification
+                  {appInfo?.demo ? "Complete Demo Verification" : "🔒 Start DigiLocker Identity Verification"}
                 </button>
               </div>
             )}

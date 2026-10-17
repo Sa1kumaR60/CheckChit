@@ -1,3 +1,4 @@
+import useLiveRefresh from "../hooks/useLiveRefresh";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getMemberDashboard } from "../api/dashboardApi";
@@ -107,6 +108,8 @@ function MemberDashboard() {
     localStorage.clear();
     navigate("/");
   };
+
+  useLiveRefresh(loadData);
 
   return (
     <div>

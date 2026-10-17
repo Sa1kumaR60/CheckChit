@@ -1,0 +1,5 @@
+.app-status { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center; padding:10px 16px; background:#152c3c; color:#e5f5f4; font-size:13px; position:relative; z-index:20; }
+.app-status button { color:inherit; background:transparent; border:1px solid #6c979b; border-radius:8px; padding:7px 12px; cursor:pointer; min-height:36px; }
+.live-status { color:#72e0b0; }
+.install-help { width:min(100%,520px); padding:16px; background:#183c48; border-radius:12px; line-height:1.6; }
+@media (max-width:600px) { .navbar { flex-wrap:wrap; gap:12px; padding:12px; } .nav-links { flex-wrap:wrap; gap:8px; } .glass-container { padding:16px; } input,select,textarea { font-size:16px !important; } .view-header { flex-wrap:wrap; gap:12px; } .table-container { overflow-x:auto; } }

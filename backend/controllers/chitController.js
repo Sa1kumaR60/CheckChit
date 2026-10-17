@@ -208,6 +208,7 @@ const configureMemberSlots = async (req, res) => {
 
     const [[chit]] = await dbPromise.query("SELECT * FROM chits WHERE chit_id = ?", [chitId]);
     if (!chit) return res.status(404).json({ message: "Chit not found" });
+    if (Number(chit.admin_id) !== Number(req.user.id)) return res.status(403).json({ message: "You do not manage this chit group" });
 
     if (chit.type === "FIXED") {
       // Validate slot assignments
@@ -312,6 +313,7 @@ const getFinancialSimulationPreview = async (req, res) => {
     const { chitId } = req.params;
     const [[chit]] = await dbPromise.query("SELECT * FROM chits WHERE chit_id = ?", [chitId]);
     if (!chit) return res.status(404).json({ message: "Chit not found" });
+    if (Number(chit.admin_id) !== Number(req.user.id)) return res.status(403).json({ message: "You do not manage this chit group" });
 
     const [monthlyRules] = await dbPromise.query(
       "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
@@ -347,6 +349,7 @@ const activateChit = async (req, res) => {
 
     const [[chit]] = await dbPromise.query("SELECT * FROM chits WHERE chit_id = ?", [chitId]);
     if (!chit) return res.status(404).json({ message: "Chit not found" });
+    if (Number(chit.admin_id) !== Number(req.user.id)) return res.status(403).json({ message: "You do not manage this chit group" });
 
     // Transition state
     await dbPromise.query("UPDATE chits SET status = 'ACTIVE' WHERE chit_id = ?", [chitId]);
@@ -369,76 +372,38 @@ const activateChit = async (req, res) => {
  * Claim Invitation / Slot by Token or Registered Phone
  */
 const claimInvitationByToken = async (req, res) => {
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+  const invitationId = req.params.invitationId || req.body?.invitationId;
+  const token = req.body?.token;
+  const selector = invitationId ? 'ci.invitation_id = ?' : token ? 'ci.invitation_token = ?' : "ci.status = 'PENDING'";
+  const params = [userId, ...(invitationId || token ? [invitationId || token] : [])];
+  let connection;
   try {
-    const userId = req.user?.id;
-    const { token, invitationId } = { ...req.params, ...req.body };
-
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-
-    const [[user]] = await dbPromise.query("SELECT * FROM users WHERE user_id = ?", [userId]);
-    if (!user) return res.status(404).json({ message: "User not found" });
-
-    // Lookup invitation by invitation_id OR token OR user phone/email match
-    const [[invitation]] = await dbPromise.query(
-      `SELECT * FROM chit_invitations 
-       WHERE (invitation_id = ? OR invitation_token = ? OR invitee_phone = ? OR invitee_email = ? OR user_id = ?) 
-         AND status = 'PENDING' LIMIT 1`,
-      [invitationId || 0, token || "", user.phone, user.email, userId]
-    );
-
-    if (!invitation) {
-      return res.status(404).json({ message: "No pending invitation found for your account." });
-    }
-
-    // Mandatory KYC verification check before joining chit group
-    const [[userKyc]] = await dbPromise.query("SELECT status FROM user_kyc WHERE user_id = ?", [userId]);
-    if (!userKyc || userKyc.status !== "VERIFIED") {
-      return res.status(403).json({
-        message: "KYC verification is mandatory before joining a chit group. Please complete your identity verification in Profile.",
-        kycRequired: true,
-        requiresKyc: true,
-      });
-    }
-
+    connection = await dbPromise.getConnection();
+    await connection.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    await connection.beginTransaction();
+    const [[invitation]] = await connection.query(`SELECT ci.* FROM chit_invitations ci JOIN users u ON u.user_id = ? WHERE ${selector} AND (ci.user_id = u.user_id OR ci.invitee_phone = u.phone OR ci.invitee_email = u.email) LIMIT 1`, params);
+    if (!invitation) return res.status(404).json({ message: 'No invitation found for your account.' });
     const chitId = invitation.chit_id;
-
-    // Check if slot exists for Fixed Chit
-    const [[slot]] = await dbPromise.query(
-      "SELECT * FROM chit_member_slots WHERE chit_id = ? AND (invitation_token = ? OR invitee_phone = ? OR invitee_email = ? OR member_id = ?)",
-      [chitId, token || "", user.phone, user.email, userId]
-    );
-
-    const assignedMonth = slot ? slot.assigned_month : null;
-
-    // Join chit_members
-    await dbPromise.query(
-      `INSERT INTO chit_members (chit_id, member_id, assigned_month, status, unpaid_streak, total_missed_count, has_won_auction)
-       VALUES (?, ?, ?, 'ACCEPTED', 0, 0, 0)
-       ON DUPLICATE KEY UPDATE status = 'ACCEPTED', assigned_month = VALUES(assigned_month)`,
-      [chitId, userId, assignedMonth]
-    );
-
-    // Update invitation status
-    await dbPromise.query(
-      "UPDATE chit_invitations SET status = 'ACCEPTED', user_id = ? WHERE invitation_id = ?",
-      [userId, invitation.invitation_id]
-    );
-
-    if (slot) {
-      await dbPromise.query(
-        "UPDATE chit_member_slots SET status = 'ACCEPTED', member_id = ? WHERE slot_id = ?",
-        [userId, slot.slot_id]
-      );
-    }
-
-    return res.status(200).json({
-      message: "Invitation accepted successfully!",
-      chit_id: chitId,
-      assigned_month: assignedMonth,
-    });
-  } catch (error) {
-    return res.status(500).json({ message: error.message });
-  }
+    const [[chit]] = await connection.query('SELECT * FROM chits WHERE chit_id = ? FOR UPDATE', [chitId]);
+    const [[current]] = await connection.query('SELECT * FROM chit_invitations WHERE invitation_id = ? FOR UPDATE', [invitation.invitation_id]);
+    if (current.status === 'ACCEPTED' && Number(current.user_id) === Number(userId)) return res.json({ message: 'Invitation already accepted.', chit_id: chitId });
+    if (current.status !== 'PENDING' || ['COMPLETED','CLOSED'].includes(chit.status)) return res.status(400).json({ message: 'This invitation is no longer available.' });
+    const [[kyc]] = await connection.query('SELECT status FROM user_kyc WHERE user_id = ?', [userId]);
+    if (kyc?.status !== 'VERIFIED') return res.status(403).json({ message: 'Complete identity verification in Profile before joining.', kycRequired: true, requiresKyc: true });
+    const [[count]] = await connection.query('SELECT COUNT(*) AS total FROM chit_members WHERE chit_id = ?', [chitId]);
+    const [[existing]] = await connection.query('SELECT chit_member_id FROM chit_members WHERE chit_id = ? AND member_id = ?', [chitId,userId]);
+    if (!existing && Number(count.total) >= Number(chit.total_members)) return res.status(409).json({ message: 'This group is full.' });
+    const [[slot]] = await connection.query('SELECT * FROM chit_member_slots WHERE chit_id = ? AND invitation_token = ?', [chitId, current.invitation_token]);
+    if (!existing) await connection.query("INSERT INTO chit_members (chit_id, member_id, assigned_month, status) VALUES (?, ?, ?, ?)", [chitId, userId, slot?.assigned_month || null, chit.status === 'ACTIVE' ? 'ACTIVE' : 'ACCEPTED']);
+    await connection.query("UPDATE chit_invitations SET status = 'ACCEPTED', user_id = ? WHERE invitation_id = ?", [userId,current.invitation_id]);
+    if (slot) await connection.query("UPDATE chit_member_slots SET status = 'ACCEPTED', member_id = ? WHERE slot_id = ?", [userId,slot.slot_id]);
+    await connection.query("INSERT INTO notifications (user_id, type, message) VALUES (?, 'MEMBERSHIP', ?)", [userId, `You joined ${chit.group_name}.`]);
+    await connection.commit();
+    return res.json({ message: 'Invitation accepted successfully!', chit_id: chitId, assigned_month: slot?.assigned_month || null });
+  } catch (error) { return res.status(500).json({ message: 'Unable to accept this invitation. Please try again.' }); }
+  finally { if (connection) { try { await connection.rollback(); } finally { connection.release(); } } }
 };
 
 /**
@@ -496,6 +461,13 @@ const getChitDetails = async (req, res) => {
     );
 
     if (!chit) return res.status(404).json({ message: "Chit not found" });
+    if (Number(chit.admin_id) !== Number(userId)) {
+      const [[access]] = await dbPromise.query(`SELECT u.user_id FROM users u WHERE u.user_id = ? AND (
+        EXISTS (SELECT 1 FROM chit_members cm WHERE cm.chit_id = ? AND cm.member_id = u.user_id) OR
+        EXISTS (SELECT 1 FROM chit_invitations ci WHERE ci.chit_id = ? AND (ci.user_id = u.user_id OR ci.invitee_phone = u.phone OR ci.invitee_email = u.email)))`, [userId, chitId, chitId]);
+      if (!access) return res.status(403).json({ message: 'You are not a participant in this group.' });
+    }
+
 
     const [monthlyRules] = await dbPromise.query(
       "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
@@ -539,7 +511,9 @@ const getChitDetails = async (req, res) => {
       monthlyRules,
     });
 
+    const [collection_pools] = await dbPromise.query("SELECT * FROM monthly_pools WHERE chit_id = ? ORDER BY installment_number", [chitId]);
     return res.status(200).json({
+      collection_pools,
       chit,
       monthlyRules,
       slots,
@@ -602,4 +576,26 @@ module.exports = {
   getChits,
   getChitDetails,
   getInvitations,
+};
+
+module.exports.inviteMember = async (req, res) => {
+  const { chitId } = req.params;
+  const phone = String(req.body.phone || '').trim();
+  if (!phone || req.user.role !== 'ADMIN') return res.status(400).json({ message: 'An organizer and member phone number are required.' });
+  let connection;
+  try {
+    connection = await dbPromise.getConnection(); await connection.beginTransaction();
+    const [[chit]] = await connection.query('SELECT * FROM chits WHERE chit_id = ? FOR UPDATE', [chitId]);
+    if (!chit || Number(chit.admin_id) !== Number(req.user.id)) return res.status(403).json({ message: 'You do not manage this group.' });
+    if (['COMPLETED','CLOSED'].includes(chit.status)) return res.status(400).json({ message: 'This group is closed.' });
+    if (chit.type === 'FIXED') return res.status(400).json({ message: 'Use the creation wizard to assign a fixed-chit payout slot.' });
+    const [[member]] = await connection.query("SELECT user_id FROM users WHERE phone = ? AND role = 'MEMBER' AND account_status = 'ACTIVE'", [phone]);
+    if (!member) return res.status(404).json({ message: 'Ask the member to register first.' });
+    const [[existing]] = await connection.query("SELECT invitation_id FROM chit_invitations WHERE chit_id = ? AND user_id = ? AND status IN ('PENDING','ACCEPTED')", [chitId,member.user_id]);
+    if (existing) return res.json({ message: 'This member already has an invitation.' });
+    await connection.query("INSERT INTO chit_invitations (chit_id,user_id,invitee_phone,invitation_token,status) VALUES (?,?,?,?,'PENDING')", [chitId,member.user_id,phone,crypto.randomBytes(24).toString('hex')]);
+    await connection.query("INSERT INTO notifications (user_id,type,message) VALUES (?,'INVITATION',?)", [member.user_id,`You are invited to ${chit.group_name}. Open your dashboard to review and accept.`]);
+    await connection.commit(); return res.json({ message: 'Invitation sent.' });
+  } catch { return res.status(500).json({ message: 'Unable to send invitation.' }); }
+  finally { if (connection) { try { await connection.rollback(); } finally { connection.release(); } } }
 };

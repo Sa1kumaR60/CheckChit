@@ -342,7 +342,7 @@ exports.getKycDetails = async (req, res) => {
     if (!userId) return res.status(401).json({ message: "Unauthorized" });
 
     const [[kyc]] = await dbPromise.query(
-      `SELECT kyc_id, user_id, pan_number_masked, aadhaar_number_masked, status, rejection_reason, submitted_at, verified_at 
+      `SELECT kyc_id, user_id, pan_number_masked, aadhaar_number_masked, verification_provider, status, rejection_reason, submitted_at, verified_at
        FROM user_kyc WHERE user_id = ?`,
       [userId]
     );
@@ -707,4 +707,15 @@ exports.deactivateAccount = async (req, res) => {
     console.error("Deactivate Error:", error);
     return res.status(500).json({ message: error.message || "Error deactivating account" });
   }
+};
+
+// Retrieve only the signed-in user's current photo, never a client supplied path.
+exports.readAvatar = async (req, res) => {
+  try {
+    const [[user]] = await dbPromise.query('SELECT avatar_key FROM users WHERE user_id = ?', [req.user.id]);
+    if (!/^avatars\/users\/\d+\/[a-f0-9]{32}\.webp$/.test(user?.avatar_key || '')) return res.sendStatus(404);
+    const base = require('../services/storageService').UPLOADS_BASE_DIR;
+    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.sendFile(path.resolve(base, user.avatar_key), err => { if (err && !res.headersSent) res.sendStatus(404); });
+  } catch { res.status(500).json({ message: 'Unable to retrieve photo.' }); }
 };

@@ -1,8 +1,10 @@
+import useAppInfo from "../hooks/useAppInfo";
 import { useState } from "react";
 import { registerUser } from "../api/authApi";
 import { useNavigate } from "react-router-dom";
 
 function Register() {
+  const appInfo = useAppInfo();
   const navigate = useNavigate();
 
   const [form, setForm] = useState({
@@ -66,6 +68,7 @@ function Register() {
           </div>
         )}
 
+        {appInfo?.demo && <p className="alert alert-accent">Family demo: register as an admin or member. Your account starts with ₹10,000 in simulated funds.</p>}
         <form onSubmit={handleSubmit}>
           <div className="form-group">
             <label className="form-label" htmlFor="name">Full Name</label>
@@ -136,7 +139,7 @@ function Register() {
                 onChange={handleChange}
               >
                 <option value="MEMBER">Member (Contributor)</option>
-                <option value="ADMIN">Admin (First setup only)</option>
+                <option value="ADMIN">Admin (Organizer)</option>
               </select>
             </div>
           </div>

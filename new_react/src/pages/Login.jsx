@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import apiClient from "../api/client";
 import { loginUser } from "../api/authApi";
 import { useNavigate } from "react-router-dom";
 
@@ -13,10 +14,16 @@ function Login() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("role");
-    localStorage.removeItem("user");
-  }, []);
+    if (!localStorage.getItem("token")) return;
+    let active = true;
+    apiClient.get('/profile').then(({ data }) => {
+      if (!active) return;
+      localStorage.setItem('role', data.user.role);
+      localStorage.setItem('user', JSON.stringify({ id:data.user.user_id, role:data.user.role, name:data.user.name, phone:data.user.phone }));
+      navigate(data.user.role === 'ADMIN' ? '/admin' : '/member', { replace:true });
+    }).catch(() => { /* The login form remains available when a session cannot be resumed. */ });
+    return () => { active = false; };
+  }, [navigate]);
 
   const handleChange = (e) => {
     setForm({
@@ -44,6 +51,7 @@ function Login() {
         "user",
         JSON.stringify({
           id: res.data.user_id,
+          name: res.data.name,
           role: res.data.role,
           phone: form.phone,
         })
