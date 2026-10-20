@@ -39,7 +39,7 @@ $awake = Start-Process powershell.exe -ArgumentList @('-NoProfile','-ExecutionPo
 $processes.awake = $awake.Id
 $processes | ConvertTo-Json | Set-Content -LiteralPath $manifestFile
 Write-Host 'Local demo ready: http://localhost:5080'
-Write-Host 'Organizer login is in backend/storage/demo/chit_demo_family/organizer-login.txt. Keep that file private.'
+Write-Host 'Register a new organizer or member in the app.'
 if (!$LocalOnly) {
     $ngrokCommand = Get-Command ngrok -ErrorAction SilentlyContinue
     if (!$ngrokCommand) { throw 'Install ngrok, then run Connect ngrok.cmd.' }

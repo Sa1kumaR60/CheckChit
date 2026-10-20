@@ -38,7 +38,7 @@ const getAdminDashboard = async (req, res) => {
         SELECT a.*, c.chit_value
         FROM auctions a
         JOIN chits c ON c.chit_id = a.chit_id
-        WHERE c.admin_id = ? AND a.status = 'OPEN'
+        WHERE c.admin_id = ? AND a.status = 'RUNNING'
         ORDER BY a.started_at DESC
       `,
       [adminId]
@@ -171,7 +171,7 @@ const getMemberDashboard = async (req, res) => {
         FROM auctions a
         JOIN chit_members cm ON cm.chit_id = a.chit_id
         JOIN chits c ON c.chit_id = a.chit_id
-        WHERE cm.member_id = ? AND a.status = 'OPEN'
+        WHERE cm.member_id = ? AND a.status = 'RUNNING'
         ORDER BY a.started_at DESC
       `,
       [memberId]

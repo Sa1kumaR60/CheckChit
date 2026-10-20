@@ -14,12 +14,12 @@ function Login() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!localStorage.getItem("token")) return;
+    if (!sessionStorage.getItem("token")) return;
     let active = true;
     apiClient.get('/profile').then(({ data }) => {
       if (!active) return;
-      localStorage.setItem('role', data.user.role);
-      localStorage.setItem('user', JSON.stringify({ id:data.user.user_id, role:data.user.role, name:data.user.name, phone:data.user.phone }));
+      sessionStorage.setItem('role', data.user.role);
+      sessionStorage.setItem('user', JSON.stringify({ id:data.user.user_id, role:data.user.role, name:data.user.name, phone:data.user.phone }));
       navigate(data.user.role === 'ADMIN' ? '/admin' : '/member', { replace:true });
     }).catch(() => { /* The login form remains available when a session cannot be resumed. */ });
     return () => { active = false; };
@@ -45,9 +45,9 @@ function Login() {
     try {
       const res = await loginUser(form);
 
-      localStorage.setItem("token", res.data.token);
-      localStorage.setItem("role", res.data.role);
-      localStorage.setItem(
+      sessionStorage.setItem("token", res.data.token);
+      sessionStorage.setItem("role", res.data.role);
+      sessionStorage.setItem(
         "user",
         JSON.stringify({
           id: res.data.user_id,

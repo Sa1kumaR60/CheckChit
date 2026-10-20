@@ -39,7 +39,8 @@ const addFunds = async (req, res) => {
       return res.status(401).json({ message: "Unauthorized" });
     }
 
-    if (!amount || amount <= 0) {
+    if (process.env.NODE_ENV === 'production') return res.status(503).json({message:'Verified bank funding is not configured'});
+    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
       return res.status(400).json({ message: "Invalid amount" });
     }
 

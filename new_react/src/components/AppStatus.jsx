@@ -6,7 +6,7 @@ import './AppStatus.css';
 
 export default function AppStatus() {
   const location = useLocation();
-  const token = localStorage.getItem('token');
+  const token = sessionStorage.getItem('token');
   const info = useAppInfo();
   const [status, setStatus] = useState('Connecting');
   const [install, setInstall] = useState(null);

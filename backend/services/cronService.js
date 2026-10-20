@@ -10,12 +10,11 @@ const initCronJobs = () => {
   cron.schedule('0 8 * * *', async () => {
     console.log('Running daily cron jobs for Reminders and Monthly Reports');
     try {
-      await sendPaymentReminders();
-      await checkAndApplyLatePenalties();
+      await require('./dailyFinance').run(dbPromise);
       await cleanupExpiredResetTokens();
       // On the 1st of every month, generate previous month's report
       const today = new Date();
-      if (today.getDate() === 1) {
+      if (process.env.TEST_CLOCK_ENABLED !== 'true' && process.env.DEMO_MODE !== 'true' && today.getDate() === 1) {
         await generateMonthlyReports();
       }
     } catch (error) {

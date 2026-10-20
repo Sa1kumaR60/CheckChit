@@ -1,3 +1,4 @@
+import TestCalendar from "../components/TestCalendar";
 import useLiveRefresh from "../hooks/useLiveRefresh";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -12,7 +13,7 @@ function AdminDashboard() {
   const [errorMessage, setErrorMessage] = useState("");
   const [resetLoading, setResetLoading] = useState(false);
   const [user] = useState(() => {
-    const localUser = localStorage.getItem("user");
+    const localUser = sessionStorage.getItem("user");
     return localUser ? JSON.parse(localUser) : null;
   });
 
@@ -52,7 +53,7 @@ function AdminDashboard() {
   }, []);
 
   const logout = () => {
-    localStorage.clear();
+    sessionStorage.clear();
     navigate("/");
   };
 
@@ -78,7 +79,7 @@ function AdminDashboard() {
         </div>
       </nav>
 
-      <div className="glass-container">
+      <div className="glass-container"><TestCalendar />
         {/* Header */}
         <div className="view-header">
           <div className="view-title-area">

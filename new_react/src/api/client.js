@@ -6,7 +6,7 @@ const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem("token");
+  const token = sessionStorage.getItem("token");
 
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -21,7 +21,7 @@ apiClient.interceptors.response.use(
     if (error.response?.status === 401 || error.response?.status === 403) {
       const isAuthRoute = ["/", "/register"].includes(window.location.pathname);
       if (!isAuthRoute && error.response?.data?.message === "Invalid token") {
-        localStorage.clear();
+        sessionStorage.clear();
         window.location.href = "/";
       }
     }

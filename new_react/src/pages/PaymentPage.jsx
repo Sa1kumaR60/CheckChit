@@ -7,7 +7,7 @@ import { getWalletDetails } from "../api/walletApi";
 
 function PaymentPage() {
   const navigate = useNavigate();
-  const role = localStorage.getItem("role");
+  const role = sessionStorage.getItem("role");
   const [chits, setChits] = useState([]);
   const [selectedChitId, setSelectedChitId] = useState("");
   const [selectedChit, setSelectedChit] = useState(null);
@@ -63,6 +63,7 @@ function PaymentPage() {
       setSelectedChit(chosen || null);
       const data = await getPaymentStatus(chitId);
       setPaymentStatus(data);
+      if(data.summary) setForm(prev=>({...prev,installment_number:data.summary.nextInstallment || '',payment_date:data.summary.effectiveDate}));
     } catch {
       setPaymentStatus(null);
     }
@@ -170,7 +171,7 @@ function PaymentPage() {
             <div>
               {role === "MEMBER" && (
                 <div className="glass-card">
-                  <h2 className="mb-4">Submit Installment Payment</h2>
+                  <h2 className="mb-4">Submit Installment Payment</h2>{paymentStatus?.summary?.pendingDues === 0 && <p>No dues till the current month. {paymentStatus.summary.nextOpeningDate ? `Next installment opens ${paymentStatus.summary.nextOpeningDate}` : "All installments are settled."}</p>}
                   
                   {/* Balance Widget */}
                   {wallet && (
@@ -213,6 +214,8 @@ function PaymentPage() {
                         <div className="form-group">
                           <label className="form-label" htmlFor="installment_number">Installment Month #</label>
                           <input
+                            readOnly={selectedChit.type === "AUCTION"}
+                            min="1" max={selectedChit.duration_months}
                             id="installment_number"
                             name="installment_number"
                             type="number"
@@ -229,6 +232,7 @@ function PaymentPage() {
                         <div className="form-group">
                           <label className="form-label" htmlFor="payment_date">Payment Date</label>
                           <input
+                            readOnly
                             id="payment_date"
                             name="payment_date"
                             type="date"
@@ -259,11 +263,11 @@ function PaymentPage() {
 
                       <div className="alert alert-info mt-4" style={{ margin: "1rem 0" }}>
                         <p style={{ fontSize: "0.85rem" }}>
-                          ℹ️ Under chit guidelines, payments made after their monthly due dates automatically attract a <strong>2% late fee penalty</strong>.
+                          Fine for the selected oldest month: ₹{paymentStatus?.summary?.obligations?.[0]?.fine || 0}. Fines follow the group’s configured ranges.
                         </p>
                       </div>
 
-                      <button type="submit" className="btn btn-success" style={{ width: "100%", marginTop: "1rem" }} disabled={loading}>
+                      <button type="submit" className="btn btn-success" style={{ width: "100%", marginTop: "1rem" }} disabled={loading || !paymentStatus?.summary?.nextInstallment}>
                         {loading ? "Processing Payment..." : "Deduct and Pay from Wallet"}
                       </button>
                     </form>

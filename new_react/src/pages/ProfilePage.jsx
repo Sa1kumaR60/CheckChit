@@ -256,7 +256,7 @@ function ProfilePage() {
     try {
       await deactivateAccount(deactivateReason);
       alert("Your account has been deactivated.");
-      localStorage.clear();
+      sessionStorage.clear();
       navigate("/");
     } catch (err) {
       alert(err.response?.data?.message || "Cannot deactivate account at this time.");
@@ -287,7 +287,7 @@ function ProfilePage() {
           <button className="btn btn-secondary" onClick={() => navigate(isMember ? "/member" : "/admin")}>
             ← Dashboard
           </button>
-          <button className="btn btn-danger" onClick={() => { localStorage.clear(); navigate("/"); }}>
+          <button className="btn btn-danger" onClick={() => { sessionStorage.clear(); navigate("/"); }}>
             Logout
           </button>
         </div>

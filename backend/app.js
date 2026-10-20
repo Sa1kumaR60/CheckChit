@@ -16,6 +16,7 @@ function createApp() {
   });
   app.get('/api/app-info', (_req, res) => res.json({ name: 'Smart Chit Fund', demo: process.env.DEMO_MODE === 'true', simulated: process.env.DEMO_MODE === 'true', live: true }));
   for (const [prefix, file] of Object.entries({ auth: 'auth', chits: 'chit', payments: 'payment', auctions: 'auction', dashboard: 'dashboard', wallets: 'wallet', notifications: 'notification', profile: 'profile' })) app.use(`/api/${prefix}`, require(`./routes/${file}Routes`));
+  app.use('/api/testing', require('./routes/testingRoutes'));
   app.use('/api', (_req, res) => res.status(404).json({ message: 'Endpoint not found' }));
   app.use('/uploads', (_req, res) => res.sendStatus(404));
   const frontend = path.resolve(__dirname, '../new_react/dist');

@@ -25,10 +25,11 @@ async function main() {
     await c.changeUser({ database: process.env.DB_NAME });
     await c.query(fs.readFileSync(path.join(root, 'schema.sql'), 'utf8'));
     await c.query("ALTER TABLE auctions MODIFY COLUMN status ENUM('SCHEDULED','OPEN','RUNNING','COMPLETED','CANCELLED') NOT NULL DEFAULT 'SCHEDULED'");
+    await c.query(fs.readFileSync(path.join(root, 'migrations/017_monthly_auction_rules.sql'), 'utf8'));
     const [indexes] = await c.query("SHOW INDEX FROM bids WHERE Key_name = 'uq_auction_member'");
     if (!indexes.length) await c.query('ALTER TABLE bids ADD UNIQUE KEY uq_auction_member (auction_id, member_id)');
     const [[existing]] = await c.query("SELECT user_id FROM users WHERE role = 'ADMIN' LIMIT 1");
-    if (!existing) {
+    if (!existing && process.env.DEMO_SEED_ORGANIZER === 'true') {
       const password = 'Demo' + crypto.randomBytes(10).toString('hex');
       const [admin] = await c.query("INSERT INTO users (name, phone, email, password_hash, role) VALUES ('Family Organizer', '9999999999', 'organizer@example.invalid', ?, 'ADMIN')", [await bcrypt.hash(password, 10)]);
       await c.query('INSERT INTO wallets (user_id, balance) VALUES (?, 0)', [admin.insertId]);
@@ -36,7 +37,7 @@ async function main() {
       fs.writeFileSync(path.join(process.env.DEMO_STORAGE_ROOT, 'organizer-login.txt'), `Smart Chit Fund — DEMO ONLY\nPhone: 9999999999\nPassword: ${password}\nKeep this file private. Do not share the organizer account.\n`, { flag: 'wx', mode: 0o600 });
     }
     console.log('Separate family demo ready. Existing records were not changed.');
-    console.log('Organizer login: backend/storage/demo/chit_demo_family/organizer-login.txt');
+    console.log('Register a new organizer or member through the app.');
   } finally { await c.end(); }
 }
 main().catch(err => { console.error('Demo setup failed:', err.code || err.message); process.exitCode = 1; });

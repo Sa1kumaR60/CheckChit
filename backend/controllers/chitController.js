@@ -8,6 +8,7 @@ const { transitionChitStatus } = require("../services/chitLifecycle");
 const auditLog = require("../utils/auditLog");
 
 const dbPromise = db.promise();
+const {validateRules} = require('../services/monthlyRules');
 
 /**
  * Step 1: Create Basic Chit Information (Status: DRAFT)
@@ -45,6 +46,8 @@ const createWizardChit = async (req, res) => {
       });
     }
 
+    const settings = validateRules(req.body);
+    if (!['FIXED','AUCTION'].includes(type) || !Number.isFinite(Number(chit_value)) || Number(chit_value)<=0 || !Number.isInteger(Number(duration_months)) || Number(duration_months)<1 || Number(total_members)!==Number(duration_months) || Number(total_members)<2 || !/^\d{4}-\d{2}-\d{2}$/.test(start_date) || Number(start_date.slice(8))>15 || Number(admin_commission_rate)<0 || Number(admin_commission_rate)>=1) return res.status(400).json({message:'Use a positive chit value, matching member/month counts (at least two), a start date on or before the 15th, and a valid commission rate'});
     const chitValue = Number(chit_value);
     const durationMonths = Number(duration_months);
     const totalMembers = Number(total_members);
@@ -103,9 +106,9 @@ const createWizardChit = async (req, res) => {
         late_fee_rate,
         admin_commission_rate,
         description || null,
-        type === "AUCTION" ? auction_method : null,
-        max_discount_allowed ? Number(max_discount_allowed) : null,
-        min_bid_amount ? Number(min_bid_amount) : null,
+        type === "AUCTION" ? "HIGHEST_DISCOUNT" : null,
+        null,
+        chitValue * Number(admin_commission_rate),
         auction_start_time,
         auction_end_time,
         commission_payout_timing,
@@ -113,6 +116,7 @@ const createWizardChit = async (req, res) => {
     );
 
     const chitId = result.insertId;
+    await dbPromise.query('INSERT INTO group_rules(chit_id,rules_json) VALUES(?,?)',[chitId,JSON.stringify(settings)]);
 
     await auditLog.record({
       userId: adminId,
@@ -151,6 +155,7 @@ const saveMonthlyRules = async (req, res) => {
       return res.status(403).json({ message: "You do not manage this chit group" });
     }
 
+    if (!['DRAFT','WAITING_CONFIG'].includes(chit.status)) return res.status(400).json({message:'Rules are locked after member configuration'});
     // Clear existing monthly rules for this chit
     await dbPromise.query("DELETE FROM chit_monthly_rules WHERE chit_id = ?", [chitId]);
 
@@ -175,10 +180,10 @@ const saveMonthlyRules = async (req, res) => {
           chitId,
           rule.month_number,
           rule.fixed_installment_amount || chit.monthly_installment,
-          rule.winner_pays_amount || null,
-          rule.non_winner_pays_amount || null,
-          rule.min_discount || null,
-          rule.max_discount || null,
+          chit.monthly_installment,
+          chit.monthly_installment,
+          Number(chit.chit_value)*Number(chit.admin_commission_rate),
+          null,
           rule.commission_rate || chit.admin_commission_rate,
           rule.penalty_rate || chit.late_fee_rate,
         ]

@@ -1,15 +1,19 @@
 const db = require("../db");
 const { getMemberFinancialSummary, getChitFinancialOverview } = require("../utils/memberFinance");
-const { calculateLateFee, getInstallmentDueDate } = require("../utils/chitCalculations");
+
 const { upsertMonthlyPool } = require("../utils/monthlyPools");
 const { recordAuditLog } = require("../utils/auditLog");
 
 const dbPromise = db.promise();
+const finance = require('../services/groupFinance');
+const rules = require('../services/monthlyRules');
+const { repay } = require('../services/auctionFlow');
 
 const makePayment = async (req, res) => {
   try {
     const memberId = req.user?.id;
-    const { chit_id, installment_number, payment_date, notes = "" } = req.body;
+    const { chit_id, installment_number, notes = "" } = req.body;
+    let payment_date;
 
     if (!memberId) {
       return res.status(401).json({ message: "Unauthorized" });
@@ -19,7 +23,7 @@ const makePayment = async (req, res) => {
       return res.status(403).json({ message: "Only members can make payments" });
     }
 
-    if (!chit_id || !installment_number || !payment_date) {
+    if (!chit_id || !installment_number) {
       return res.status(400).json({
         message: "chit_id, installment_number and payment_date are required",
       });
@@ -40,13 +44,11 @@ const makePayment = async (req, res) => {
       return res.status(403).json({ message: "Join the chit before making payments" });
     }
 
-    const dueDate = getInstallmentDueDate(chit.start_date, installment_number);
-    const paymentBreakdown = calculateLateFee({
-      amountDue: chit.monthly_installment,
-      dueDate,
-      paidAt: payment_date,
-      lateFeeRate: chit.late_fee_rate,
-    });
+    const number = Number(installment_number);
+    if (!Number.isInteger(number) || number < 1 || number > Number(chit.duration_months)) return res.status(400).json({message:'Installment exceeds chit duration'});
+    payment_date = await finance.today(dbPromise,chit.admin_id);
+    const dueDate = rules.monthDate(chit.start_date,number,15);
+    let paymentBreakdown;
 
     const connection = await dbPromise.getConnection();
     await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
@@ -54,9 +56,15 @@ const makePayment = async (req, res) => {
 
     try {
       await connection.query("SELECT chit_id FROM chits WHERE chit_id = ? FOR UPDATE", [chit_id]);
+      const current = await finance.summary(connection,chit,memberId);
+      payment_date = current.effectiveDate;
+      const obligation = current.obligations.find(o=>o.installment_number===number);
+      if (!obligation) throw new Error('This installment is already settled or is not open yet');
+      if (chit.type === 'AUCTION' && current.nextInstallment !== number) throw new Error(`Pay month ${current.nextInstallment} and its fine first`);
+      paymentBreakdown = {totalPayable:obligation.total,lateFee:obligation.fine,paymentStatus:obligation.fine ? 'LATE_PAYMENT':'PAID_ON_TIME'};
       const [[wallet]] = await connection.query("SELECT * FROM wallets WHERE user_id = ? FOR UPDATE", [memberId]);
       
-      if (!wallet || wallet.balance < paymentBreakdown.totalPayable) {
+      if (!wallet || Number(wallet.balance) - Number(wallet.held_balance || 0) < paymentBreakdown.totalPayable) {
         throw new Error("Insufficient wallet balance");
       }
 
@@ -144,6 +152,7 @@ const makePayment = async (req, res) => {
         );
       }
 
+      await repay(connection,chit_id,number,paymentBreakdown.totalPayable);
       const summary = await getMemberFinancialSummary(connection, chit, memberId);
       await connection.query(
         "UPDATE chit_members SET unpaid_streak = ?, status = ? WHERE chit_id = ? AND member_id = ?",

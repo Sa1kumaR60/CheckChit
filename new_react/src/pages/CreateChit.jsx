@@ -22,10 +22,12 @@ function CreateChit() {
     group_name: "",
     type: "FIXED", // FIXED or AUCTION
     chit_value: "100000",
-    start_date: new Date().toISOString().split("T")[0],
+    start_date: new Date(new Date().getFullYear(), new Date().getMonth() + (new Date().getDate() > 15 ? 1 : 0), 1).toLocaleDateString("en-CA"),
     duration_months: "10",
     total_members: "10",
-    monthly_due_date: 5,
+    monthly_due_date: 15,
+    fine_ranges: [{from:1,to:31,amount:0}],
+    monthly_fine: 0, reconnect_minutes: 5, stable_minutes: 5, final_minutes: 3,
     grace_period_days: 5,
     description: "",
     admin_commission_rate: 0.05,
@@ -63,7 +65,7 @@ function CreateChit() {
         month_number: m,
         fixed_installment_amount: baseInst.toFixed(2),
         winner_pays_amount: baseInst.toFixed(2),
-        non_winner_pays_amount: (baseInst * 0.9).toFixed(2),
+        non_winner_pays_amount: baseInst.toFixed(2),
         min_discount: (val * 0.05).toFixed(2),
         max_discount: (val * 0.3).toFixed(2),
       });
@@ -158,14 +160,6 @@ function CreateChit() {
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleRuleChange = (index, field, value) => {
-    setMonthlyRules((prev) => {
-      const updated = [...prev];
-      updated[index][field] = value;
-      return updated;
-    });
   };
 
   // --- Step 4 Slots / Invites Save ---
@@ -411,11 +405,11 @@ function CreateChit() {
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Monthly Due Date (1-28)</label>
+                  <label className="form-label">Monthly payout target</label>
                   <input
                     name="monthly_due_date"
                     type="number"
-                    min="1" max="28"
+                    min="15" max="15" readOnly
                     className="form-input"
                     value={form.monthly_due_date}
                     onChange={handleFormChange}
@@ -423,11 +417,11 @@ function CreateChit() {
                 </div>
 
                 <div className="form-group">
-                  <label className="form-label">Grace Period (Days)</label>
+                  <label className="form-label">Legacy grace (not used)</label>
                   <input
                     name="grace_period_days"
                     type="number"
-                    min="0" max="15"
+                    min="0" max="15" disabled
                     className="form-input"
                     value={form.grace_period_days}
                     onChange={handleFormChange}
@@ -435,49 +429,16 @@ function CreateChit() {
                 </div>
               </div>
 
-              {form.type === "AUCTION" && (
-                <div style={{ marginTop: "1.5rem", padding: "1rem", background: "rgba(255,255,255,0.02)", border: "1px solid var(--panel-border)", borderRadius: "var(--radius-md)" }}>
-                  <h3 style={{ fontSize: "1rem", marginBottom: "1rem", color: "var(--primary-light)" }}>Auction Rules Configuration</h3>
-                  <div className="grid-2" style={{ gap: "1rem" }}>
-                    <div className="form-group">
-                      <label className="form-label">Auction Bidding Method</label>
-                      <select name="auction_method" className="form-input" value={form.auction_method} onChange={handleFormChange}>
-                        <option value="HIGHEST_DISCOUNT">Highest Discount Wins</option>
-                        <option value="LOWEST_BID">Lowest Bid Wins</option>
-                        <option value="MANUAL_WINNER">Manual Winner Selection</option>
-                        <option value="HYBRID">Hybrid Method</option>
-                      </select>
-                    </div>
-
-                    <div className="form-group">
-                      <label className="form-label">Commission Collection Timing</label>
-                      <select name="commission_payout_timing" className="form-input" value={form.commission_payout_timing} onChange={handleFormChange}>
-                        <option value="MONTHLY">Deduct Monthly (Recommended)</option>
-                        <option value="ON_PAYOUT">Deduct at Payout Time</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="grid-4" style={{ gap: "1rem", marginTop: "1rem" }}>
-                    <div className="form-group">
-                      <label className="form-label">Max Discount (₹)</label>
-                      <input name="max_discount_allowed" type="number" className="form-input" value={form.max_discount_allowed} onChange={handleFormChange} />
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">Min Bid (₹)</label>
-                      <input name="min_bid_amount" type="number" className="form-input" value={form.min_bid_amount} onChange={handleFormChange} />
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">Auction Start Time</label>
-                      <input name="auction_start_time" type="time" className="form-input" value={form.auction_start_time} onChange={handleFormChange} />
-                    </div>
-                    <div className="form-group">
-                      <label className="form-label">Auction End Time</label>
-                      <input name="auction_end_time" type="time" className="form-input" value={form.auction_end_time} onChange={handleFormChange} />
-                    </div>
-                  </div>
-                </div>
-              )}
+              <div className="glass-card">
+                <label>Admin commission (%)<input className="form-input" type="number" min="0" max="99" step="0.01" value={Number(form.admin_commission_rate)*100} onChange={e=>setForm(prev=>({...prev,admin_commission_rate:Number(e.target.value)/100}))}/></label>
+                <h3>Fine ranges for the first overdue month</h3>
+                <p>Cover days 1–31 without gaps. Each amount replaces the preceding range's fine.</p>
+                {form.fine_ranges.map((r,i)=><div className="grid-3" key={i}>{['from','to','amount'].map(key=><label key={key}>{key==='amount'?'Fine (₹)':key==='from'?'From day':'Through day'}<input className="form-input" type="number" min={key==='amount'?0:1} value={r[key]} onChange={e=>setForm(prev=>({...prev,fine_ranges:prev.fine_ranges.map((x,j)=>j===i?{...x,[key]:Number(e.target.value)}:x)}))}/></label>)}</div>)}
+                <button type="button" className="btn btn-secondary" onClick={()=>setForm(prev=>({...prev,fine_ranges:[...prev.fine_ranges,{from:Number(prev.fine_ranges.at(-1).to)+1,to:31,amount:0}]}))}>Add range</button>
+                {form.fine_ranges.length>1&&<button type="button" className="btn btn-secondary" onClick={()=>setForm(prev=>({...prev,fine_ranges:prev.fine_ranges.slice(0,-1)}))}>Remove last range</button>}
+                <label>Fixed fine for each later overdue month (₹)<input name="monthly_fine" type="number" min="0" className="form-input" value={form.monthly_fine} onChange={handleFormChange}/></label>
+                {form.type==='AUCTION'&&<><h3>Auction rules</h3><p>Highest discount wins. Opening minimum: ₹{(Number(form.chit_value)*Number(form.admin_commission_rate)).toFixed(2)}. Commission comes from the discount; installments remain fixed.</p>{[['reconnect_minutes','Reconnect grace'],['stable_minutes','Unchanged bid period'],['final_minutes','Final bidding window']].map(([key,label])=><label key={key}>{label} (minutes)<input className="form-input" name={key} type="number" min="1" max="120" value={form[key]} onChange={handleFormChange}/></label>)}</>}
+              </div>
 
               <div className="form-group" style={{ marginTop: "1rem" }}>
                 <label className="form-label">Description / Special Terms (Optional)</label>
@@ -496,107 +457,7 @@ function CreateChit() {
           </div>
         )}
 
-        {/* STEP 3: Configure Financial Rules Engine */}
-        {currentStep === 3 && (
-          <div className="glass-card">
-            <h2 className="form-title" style={{ textAlign: "center", marginBottom: "0.5rem" }}>
-              Step 3: Financial & Rule Engine Configuration
-            </h2>
-            <p style={{ textAlign: "center", color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-              {form.type === "FIXED"
-                ? "Review the fixed monthly installment schedule."
-                : "Configure month-wise winner/non-winner installment parameters for relational querying."}
-            </p>
-
-            <form onSubmit={handleStep3Submit}>
-              <div style={{ overflowX: "auto" }}>
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Month #</th>
-                      {form.type === "FIXED" ? (
-                        <>
-                          <th>Monthly Installment (₹)</th>
-                          <th>Admin Commission (₹)</th>
-                          <th>Member Payout (₹)</th>
-                        </>
-                      ) : (
-                        <>
-                          <th>Min Discount (₹)</th>
-                          <th>Max Discount (₹)</th>
-                          <th>Winner Pays (₹)</th>
-                          <th>Non-Winner Pays (₹)</th>
-                        </>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {monthlyRules.map((rule, idx) => (
-                      <tr key={rule.month_number}>
-                        <td>Month {rule.month_number}</td>
-                        {form.type === "FIXED" ? (
-                          <>
-                            <td>₹{rule.fixed_installment_amount}</td>
-                            <td>₹{((form.chit_value * form.admin_commission_rate) / form.duration_months).toFixed(2)}</td>
-                            <td>₹{(form.chit_value * (1 - form.admin_commission_rate)).toFixed(2)}</td>
-                          </>
-                        ) : (
-                          <>
-                            <td>
-                              <input
-                                type="number"
-                                className="form-input"
-                                style={{ padding: "0.25rem 0.5rem", width: "100px" }}
-                                value={rule.min_discount}
-                                onChange={(e) => handleRuleChange(idx, "min_discount", e.target.value)}
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="number"
-                                className="form-input"
-                                style={{ padding: "0.25rem 0.5rem", width: "100px" }}
-                                value={rule.max_discount}
-                                onChange={(e) => handleRuleChange(idx, "max_discount", e.target.value)}
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="number"
-                                className="form-input"
-                                style={{ padding: "0.25rem 0.5rem", width: "110px" }}
-                                value={rule.winner_pays_amount}
-                                onChange={(e) => handleRuleChange(idx, "winner_pays_amount", e.target.value)}
-                              />
-                            </td>
-                            <td>
-                              <input
-                                type="number"
-                                className="form-input"
-                                style={{ padding: "0.25rem 0.5rem", width: "110px" }}
-                                value={rule.non_winner_pays_amount}
-                                onChange={(e) => handleRuleChange(idx, "non_winner_pays_amount", e.target.value)}
-                              />
-                            </td>
-                          </>
-                        )}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="btn-group" style={{ marginTop: "1.5rem" }}>
-                <button type="button" className="btn btn-secondary" onClick={() => setCurrentStep(2)}>
-                  Back
-                </button>
-                <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={loading}>
-                  {loading ? "Saving Rules..." : "Proceed to Member Schedule →"}
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
+        {currentStep === 3 && <div className="glass-card"><h2>Monthly schedule</h2><p>Every member pays ₹{(Number(form.chit_value)/Number(form.duration_months)).toFixed(2)} each month for {form.duration_months} months. Discount shares are credited separately.</p><form onSubmit={handleStep3Submit}><button className="btn btn-primary" disabled={loading}>Continue to members</button></form></div>}
 
         {/* STEP 4: Configure Member Schedule & Invitations */}
         {currentStep === 4 && (
@@ -726,7 +587,7 @@ function CreateChit() {
               Step 5: Pre-Activation Financial Simulation
             </h2>
             <p style={{ textAlign: "center", color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-              Review the projected month-by-month cashflow, collections, admin revenue, and payout distribution before activating.
+              Auction projections assume the opening minimum. Actual discounts are determined by bidding. Prize amounts shown are before outstanding dues and fines.
             </p>
 
             <div className="grid-3" style={{ gap: "1rem", marginBottom: "1.5rem" }}>

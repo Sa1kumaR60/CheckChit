@@ -7,7 +7,7 @@ import { getWalletDetails, addFunds } from "../api/walletApi";
 function WalletPage() {
   const appInfo = useAppInfo();
   const navigate = useNavigate();
-  const role = localStorage.getItem("role");
+  const role = sessionStorage.getItem("role");
   const [wallet, setWallet] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [depositAmount, setDepositAmount] = useState("");

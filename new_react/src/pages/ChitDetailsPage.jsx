@@ -6,7 +6,7 @@ import { getChitDetails, inviteMember } from "../api/chitApi";
 function ChitDetailsPage() {
   const navigate = useNavigate();
   const { chitId } = useParams();
-  const role = localStorage.getItem("role");
+  const role = sessionStorage.getItem("role");
   const [details, setDetails] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [invitePhone, setInvitePhone] = useState("");

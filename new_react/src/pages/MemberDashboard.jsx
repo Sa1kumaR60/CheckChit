@@ -18,7 +18,7 @@ function MemberDashboard() {
   const [invitations, setInvitations] = useState([]);
   const [errorMessage, setErrorMessage] = useState("");
   const [user] = useState(() => {
-    const localUser = localStorage.getItem("user");
+    const localUser = sessionStorage.getItem("user");
     return localUser ? JSON.parse(localUser) : null;
   });
   const [notifications, setNotifications] = useState([]);
@@ -105,7 +105,7 @@ function MemberDashboard() {
   }, []);
 
   const logout = () => {
-    localStorage.clear();
+    sessionStorage.clear();
     navigate("/");
   };
 
