@@ -6,6 +6,8 @@ const { recordAuditLog } = require("../utils/auditLog");
 const { getFixedChitInstallmentAmount } = require("../utils/fixedChit");
 const { syncFixedChitSettlement } = require("../utils/fixedChitSettlement");
 
+const { getPaymentDate, assertPayableInstallment } = require("../utils/installmentEligibility");
+
 const dbPromise = db.promise();
 
 const payableChitStatuses = new Set(["ACTIVE", "PAYMENT_COLLECTION", "AUCTION_RUNNING"]);
@@ -13,7 +15,8 @@ const payableChitStatuses = new Set(["ACTIVE", "PAYMENT_COLLECTION", "AUCTION_RU
 const makePayment = async (req, res) => {
   try {
     const memberId = req.user?.id;
-    const { chit_id, installment_number, payment_date, notes = "" } = req.body;
+    const { chit_id, installment_number, notes = "" } = req.body;
+    const payment_date = getPaymentDate();
     const installmentNumber = Number(installment_number);
 
     if (!memberId) {
@@ -24,9 +27,9 @@ const makePayment = async (req, res) => {
       return res.status(403).json({ message: "Only members can make payments" });
     }
 
-    if (!chit_id || !installment_number || !payment_date) {
+    if (!chit_id || !installment_number) {
       return res.status(400).json({
-        message: "chit_id, installment_number and payment_date are required",
+        message: "chit_id and installment_number are required",
       });
     }
 
@@ -100,6 +103,12 @@ const makePayment = async (req, res) => {
       if (installmentNumber < 1 || installmentNumber > Number(lockedChit.duration_months)) {
         throw new Error("Installment month is outside this chit duration.");
       }
+
+      const [memberPayments] = await connection.query(
+        "SELECT installment_number, payment_status FROM payments WHERE chit_id = ? AND member_id = ?",
+        [chit_id, memberId]
+      );
+      assertPayableInstallment(lockedChit, memberPayments, installmentNumber, payment_date);
 
       const [[existingPayment]] = await connection.query(
         "SELECT payment_id FROM payments WHERE chit_id = ? AND member_id = ? AND installment_number = ?",
@@ -247,6 +256,7 @@ const makePayment = async (req, res) => {
       throw err;
     }
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ message: error.message });
     if (error.code === "ER_DUP_ENTRY") {
       return res.status(400).json({ message: "Payment already recorded for this installment" });
     }

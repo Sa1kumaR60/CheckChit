@@ -111,23 +111,19 @@ const getInstallmentDueDate = (startDate, installmentNumber) => {
 };
 
 const getDueInstallmentCount = (startDate, durationMonths, referenceDate = new Date()) => {
-  const start = new Date(startDate);
-  const reference = new Date(referenceDate);
-
-  if (reference < start) {
-    return 0;
-  }
-
-  let months =
-    (reference.getFullYear() - start.getFullYear()) * 12 +
-    (reference.getMonth() - start.getMonth()) +
-    1;
-
-  if (months < 0) {
-    months = 0;
-  }
-
-  return Math.min(months, Number(durationMonths));
+  // Calendar months, not elapsed 30-day periods. SQL DATE objects retain their
+  // local calendar components; date strings must not shift at UTC boundaries.
+  const parts = value => typeof value === 'string'
+    ? value.slice(0, 10).split('-').map(Number)
+    : [value.getFullYear(), value.getMonth() + 1, value.getDate()];
+  const start = parts(startDate);
+  const reference = parts(referenceDate);
+  const duration = Number(durationMonths);
+  if (![...start, ...reference, duration].every(Number.isFinite) || duration < 1) return 0;
+  const key = p => p[0] * 10000 + p[1] * 100 + p[2];
+  if (key(reference) < key(start)) return 0;
+  const months = (reference[0] - start[0]) * 12 + reference[1] - start[1] + 1;
+  return Math.max(0, Math.min(months, Math.floor(duration)));
 };
 
 const calculateLateFee = ({
