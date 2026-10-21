@@ -1,4 +1,3 @@
-import useLiveRefresh from "../hooks/useLiveRefresh";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getMemberDashboard } from "../api/dashboardApi";
@@ -8,19 +7,22 @@ import {
   acceptInvitation,
   getNotifications,
   markNotificationAsRead,
+  claimInviteToken,
 } from "../api/chitApi";
 import KYCModal from "../components/KYCModal";
+import { clearAuthSession, getStoredUser } from "../utils/authStorage";
+import api from '../api/client';
+import { useLanguage } from '../languageContext';
 
 function MemberDashboard() {
+  const {t}=useLanguage();
+  const [joining,setJoining]=useState(null);
   const navigate = useNavigate();
   const [dashboard, setDashboard] = useState(null);
   const [wallet, setWallet] = useState(null);
   const [invitations, setInvitations] = useState([]);
   const [errorMessage, setErrorMessage] = useState("");
-  const [user] = useState(() => {
-    const localUser = sessionStorage.getItem("user");
-    return localUser ? JSON.parse(localUser) : null;
-  });
+  const [user] = useState(() => getStoredUser());
   const [notifications, setNotifications] = useState([]);
   const [showKyc, setShowKyc] = useState(false);
   const [currentInviteId, setCurrentInviteId] = useState(null);
@@ -55,7 +57,6 @@ function MemberDashboard() {
     if (!tokenInput.trim()) return;
     setTokenClaiming(true);
     try {
-      const { claimInviteToken } = await import("../api/chitApi");
       const res = await claimInviteToken(tokenInput.trim());
       alert(res.message || "Invitation claimed successfully!");
       setTokenInput("");
@@ -68,6 +69,8 @@ function MemberDashboard() {
   };
 
   const handleAcceptInvite = async (invitationId) => {
+    if(joining)return;
+    setJoining(invitationId);
     try {
       await acceptInvitation(invitationId);
       alert("Invitation accepted! You are now a member of the chit group.");
@@ -77,9 +80,9 @@ function MemberDashboard() {
         setCurrentInviteId(invitationId);
         setShowKyc(true);
       } else {
-        alert(error.response?.data?.message || "Failed to accept invitation.");
+        setErrorMessage(`${error.response?.data?.message || 'Failed to accept invitation.'}${error.response?.data?.reference ? ` Reference: ${error.response.data.reference}` : ''}`);
       }
-    }
+    } finally {setJoining(null);}
   };
 
   const handleKycSuccess = async () => {
@@ -105,11 +108,9 @@ function MemberDashboard() {
   }, []);
 
   const logout = () => {
-    sessionStorage.clear();
+    clearAuthSession();
     navigate("/");
   };
-
-  useLiveRefresh(loadData);
 
   return (
     <div>
@@ -123,8 +124,8 @@ function MemberDashboard() {
             <span>ID: <code>#{user?.id}</code></span>
           </div>
           <button className="btn btn-secondary" onClick={() => navigate("/profile")}>👤 My Profile</button>
-          <button className="btn btn-secondary" onClick={() => navigate("/wallet")}>My Wallet</button>
-          <button className="btn btn-danger" style={{ padding: "0.5rem 1rem", fontSize: "0.85rem" }} onClick={logout}>Logout</button>
+          <button className="btn btn-secondary" onClick={() => navigate("/wallet")}>{t("My Wallet")}</button>
+          <button className="btn btn-danger" style={{ padding: "0.5rem 1rem", fontSize: "0.85rem" }} onClick={logout}>{t("Logout")}</button>
         </div>
       </nav>
 
@@ -132,7 +133,7 @@ function MemberDashboard() {
         {/* Header */}
         <div className="view-header">
           <div className="view-title-area">
-            <h1>Member Dashboard</h1>
+            <h1>{t("Member Dashboard")}</h1>
             <p className="view-subtitle">Monitor your chit memberships, dues, transaction history, and active bidding auctions.</p>
           </div>
           <div className="btn-group">
@@ -223,16 +224,16 @@ function MemberDashboard() {
             {/* Pending Invitations section */}
             {invitations.length > 0 && (
               <div className="glass-card" style={{ marginTop: "2rem", borderLeft: "4px solid var(--accent)" }}>
-                <h2 className="mb-4">Pending Invitations</h2>
+                <h2 className="mb-4">{t("Pending Invitations")}</h2>
                 <div className="table-container" style={{ border: "none", margin: 0 }}>
                   <table className="modern-table">
                     <thead>
                       <tr>
                         <th>Chit ID</th>
-                        <th>Organizer</th>
-                        <th>Total Value</th>
-                        <th>Installment</th>
-                        <th className="text-right">Action</th>
+                        <th>{t("Organizer")}</th>
+                        <th>{t("Total Value")}</th>
+                        <th>{t("Installment")}</th>
+                        <th className="text-right">{t("Action")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -243,13 +244,17 @@ function MemberDashboard() {
                           <td>₹{Number(invite.chit_value).toLocaleString("en-IN")}</td>
                           <td>₹{Number(invite.monthly_installment).toLocaleString("en-IN")} /mo</td>
                           <td className="text-right">
+                            <button className="btn btn-secondary" onClick={()=>navigate(`/chits/${invite.chit_id}`)}>{t('Group details')}</button>
                             <button
+                              disabled={Boolean(joining)}
                               className="btn btn-success"
                               style={{ padding: "0.4rem 0.8rem", fontSize: "0.8rem" }}
                               onClick={() => handleAcceptInvite(invite.invitation_id)}
                             >
-                              Accept & Join
+                              {t('Accept & Join')}
                             </button>
+                            <button className="btn btn-secondary" disabled={Boolean(joining)} onClick={async()=>{if(!window.confirm('Decline this invitation?'))return;try{await api.post(`/chits/invitations/${invite.invitation_id}/respond`,{action:'decline'});await loadData();}catch(e){setErrorMessage(e.response?.data?.message||'Unable to decline.');}}}>{t('Decline')}</button>
+                            {invite.expires_at&&<small style={{display:'block'}}>{t('Expires')}: {new Date(invite.expires_at).toLocaleDateString()}</small>}
                           </td>
                         </tr>
                       ))}
@@ -262,7 +267,7 @@ function MemberDashboard() {
             {/* Notifications Section */}
             {notifications.length > 0 && (
               <div className="glass-card" style={{ marginTop: "2rem", borderLeft: "4px solid var(--info)" }}>
-                <h2 className="mb-4">Recent Notifications</h2>
+                <h2 className="mb-4">{t("Recent Notifications")}</h2>
                 <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
                   {notifications.slice(0, 5).map(n => (
                     <div key={n.notification_id} style={{ 
@@ -302,8 +307,8 @@ function MemberDashboard() {
                       <thead>
                         <tr>
                           <th>Chit ID</th>
-                          <th>Total Value</th>
-                          <th>Installment</th>
+                          <th>{t("Total Value")}</th>
+                          <th>{t("Installment")}</th>
                           <th>Pending Dues</th>
                           <th>Late Fees</th>
                           <th className="text-right">Actions</th>

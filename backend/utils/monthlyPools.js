@@ -1,7 +1,8 @@
 const { roundCurrency } = require("./chitCalculations");
+const { getFixedChitInstallmentAmount } = require("./fixedChit");
 
-const COUNTED_MEMBER_STATUSES = ["ACCEPTED", "VERIFIED", "ACTIVE", "PAID_CURRENT", "LATE_PAYMENT", "DEFAULTER", "COMPLETED"];
-const AUCTION_MEMBER_STATUSES = ["ACTIVE", "PAID_CURRENT"];
+const COUNTED_MEMBER_STATUSES = ["ACCEPTED", "VERIFIED", "ACTIVE", "PAID_CURRENT", "DEFAULTER", "COMPLETED"];
+const AUCTION_MEMBER_STATUSES = ["ACCEPTED", "VERIFIED", "ACTIVE", "PAID_CURRENT"];
 
 const statusPlaceholders = (statuses) => statuses.map(() => "?").join(", ");
 
@@ -10,10 +11,14 @@ const getMinimumMembersRequired = (chit) => {
   return configured > 0 ? configured : Number(chit.total_members || 0);
 };
 
-const getMinimumCollectionRequired = (chit) => {
+const getMinimumCollectionRequired = (chit, expectedAmount = null) => {
   const configured = Number(chit.minimum_collection_required || 0);
   if (configured > 0) {
     return roundCurrency(configured);
+  }
+
+  if (expectedAmount !== null) {
+    return roundCurrency(expectedAmount);
   }
 
   return roundCurrency(getMinimumMembersRequired(chit) * Number(chit.monthly_installment || 0));
@@ -21,6 +26,19 @@ const getMinimumCollectionRequired = (chit) => {
 
 const buildMonthlyPoolSnapshot = async (db, chit, installmentNumber) => {
   const installment = Number(installmentNumber);
+  const [monthlyRules] = await db.query(
+    "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
+    [chit.chit_id]
+  );
+  const [countedMembers] = await db.query(
+    `
+      SELECT member_id, assigned_month
+      FROM chit_members
+      WHERE chit_id = ?
+        AND status IN (${statusPlaceholders(COUNTED_MEMBER_STATUSES)})
+    `,
+    [chit.chit_id, ...COUNTED_MEMBER_STATUSES]
+  );
   const [paidRows] = await db.query(
     `
       SELECT
@@ -61,9 +79,22 @@ const buildMonthlyPoolSnapshot = async (db, chit, installmentNumber) => {
   const paidMemberCount = paidMemberIds.length;
   const joinedMemberCount = Number(memberCounts?.joined_member_count || 0);
   const activeMemberCount = Number(memberCounts?.active_member_count || 0);
-  const expectedAmount = roundCurrency(joinedMemberCount * Number(chit.monthly_installment || 0));
+  const expectedAmount = roundCurrency(
+    countedMembers.reduce((total, member) => {
+      const amount =
+        chit.type === "FIXED"
+          ? getFixedChitInstallmentAmount({
+              chit,
+              monthlyRules,
+              assignedMonth: member.assigned_month,
+              installmentNumber: installment,
+            })
+          : Number(chit.monthly_installment || 0);
+      return total + amount;
+    }, 0)
+  );
   const minimumMembersRequired = getMinimumMembersRequired(chit);
-  const minimumCollectionRequired = getMinimumCollectionRequired(chit);
+  const minimumCollectionRequired = getMinimumCollectionRequired(chit, expectedAmount);
   const pendingInstallmentAmount = roundCurrency(Math.max(0, expectedAmount - poolAmount));
   const isReady =
     paidMemberCount >= minimumMembersRequired && poolAmount >= minimumCollectionRequired;

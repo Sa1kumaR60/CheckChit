@@ -1,19 +1,20 @@
 const db = require("../db");
 const { getMemberFinancialSummary, getChitFinancialOverview } = require("../utils/memberFinance");
-
+const { calculateLateFee, getInstallmentDueDate } = require("../utils/chitCalculations");
 const { upsertMonthlyPool } = require("../utils/monthlyPools");
 const { recordAuditLog } = require("../utils/auditLog");
+const { getFixedChitInstallmentAmount } = require("../utils/fixedChit");
+const { syncFixedChitSettlement } = require("../utils/fixedChitSettlement");
 
 const dbPromise = db.promise();
-const finance = require('../services/groupFinance');
-const rules = require('../services/monthlyRules');
-const { repay } = require('../services/auctionFlow');
+
+const payableChitStatuses = new Set(["ACTIVE", "PAYMENT_COLLECTION", "AUCTION_RUNNING"]);
 
 const makePayment = async (req, res) => {
   try {
     const memberId = req.user?.id;
-    const { chit_id, installment_number, notes = "" } = req.body;
-    let payment_date;
+    const { chit_id, installment_number, payment_date, notes = "" } = req.body;
+    const installmentNumber = Number(installment_number);
 
     if (!memberId) {
       return res.status(401).json({ message: "Unauthorized" });
@@ -23,16 +24,33 @@ const makePayment = async (req, res) => {
       return res.status(403).json({ message: "Only members can make payments" });
     }
 
-    if (!chit_id || !installment_number) {
+    if (!chit_id || !installment_number || !payment_date) {
       return res.status(400).json({
         message: "chit_id, installment_number and payment_date are required",
       });
+    }
+
+    if (!Number.isInteger(installmentNumber)) {
+      return res.status(400).json({ message: "Installment month must be a whole number." });
     }
 
     const [[chit]] = await dbPromise.query("SELECT * FROM chits WHERE chit_id = ?", [chit_id]);
 
     if (!chit) {
       return res.status(404).json({ message: "Chit not found" });
+    }
+
+    if (!payableChitStatuses.has(chit.status)) {
+      return res.status(400).json({
+        message:
+          ["COMPLETED", "CLOSED", "PAYOUT_PENDING"].includes(chit.status)
+            ? "All installments are cleared for this chit group. No more installments can be paid."
+            : "This chit group is not active for payments yet.",
+      });
+    }
+
+    if (installmentNumber < 1 || installmentNumber > Number(chit.duration_months)) {
+      return res.status(400).json({ message: "Installment month is outside this chit duration." });
     }
 
     const [[membership]] = await dbPromise.query(
@@ -44,27 +62,57 @@ const makePayment = async (req, res) => {
       return res.status(403).json({ message: "Join the chit before making payments" });
     }
 
-    const number = Number(installment_number);
-    if (!Number.isInteger(number) || number < 1 || number > Number(chit.duration_months)) return res.status(400).json({message:'Installment exceeds chit duration'});
-    payment_date = await finance.today(dbPromise,chit.admin_id);
-    const dueDate = rules.monthDate(chit.start_date,number,15);
-    let paymentBreakdown;
+    const [monthlyRules] = await dbPromise.query(
+      "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
+      [chit_id]
+    );
+    const amountDue =
+      chit.type === "FIXED"
+        ? getFixedChitInstallmentAmount({
+            chit,
+            monthlyRules,
+            assignedMonth: membership.assigned_month,
+            installmentNumber,
+          })
+        : Number(chit.monthly_installment);
+
+    if (Number(amountDue || 0) <= 0) {
+      return res.status(400).json({ message: "No payable installment amount is configured for this month." });
+    }
+
+    const dueDate = getInstallmentDueDate(chit.start_date, installmentNumber);
+    const paymentBreakdown = calculateLateFee({
+      amountDue,
+      dueDate,
+      paidAt: payment_date,
+      lateFeeRate: chit.late_fee_rate,
+    });
 
     const connection = await dbPromise.getConnection();
-    await connection.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     await connection.beginTransaction();
 
     try {
-      await connection.query("SELECT chit_id FROM chits WHERE chit_id = ? FOR UPDATE", [chit_id]);
-      const current = await finance.summary(connection,chit,memberId);
-      payment_date = current.effectiveDate;
-      const obligation = current.obligations.find(o=>o.installment_number===number);
-      if (!obligation) throw new Error('This installment is already settled or is not open yet');
-      if (chit.type === 'AUCTION' && current.nextInstallment !== number) throw new Error(`Pay month ${current.nextInstallment} and its fine first`);
-      paymentBreakdown = {totalPayable:obligation.total,lateFee:obligation.fine,paymentStatus:obligation.fine ? 'LATE_PAYMENT':'PAID_ON_TIME'};
+      const [[lockedChit]] = await connection.query("SELECT * FROM chits WHERE chit_id = ? FOR UPDATE", [chit_id]);
+      if (!lockedChit || !payableChitStatuses.has(lockedChit.status)) {
+        throw new Error("This chit group is not accepting payments now.");
+      }
+
+      if (installmentNumber < 1 || installmentNumber > Number(lockedChit.duration_months)) {
+        throw new Error("Installment month is outside this chit duration.");
+      }
+
+      const [[existingPayment]] = await connection.query(
+        "SELECT payment_id FROM payments WHERE chit_id = ? AND member_id = ? AND installment_number = ?",
+        [chit_id, memberId, installmentNumber]
+      );
+
+      if (existingPayment) {
+        throw new Error("Payment already recorded for this installment");
+      }
+
       const [[wallet]] = await connection.query("SELECT * FROM wallets WHERE user_id = ? FOR UPDATE", [memberId]);
       
-      if (!wallet || Number(wallet.balance) - Number(wallet.held_balance || 0) < paymentBreakdown.totalPayable) {
+      if (!wallet || wallet.balance < paymentBreakdown.totalPayable) {
         throw new Error("Insufficient wallet balance");
       }
 
@@ -90,10 +138,10 @@ const makePayment = async (req, res) => {
         [
           chit_id,
           memberId,
-          installment_number,
+          installmentNumber,
           dueDate,
           payment_date,
-          chit.monthly_installment,
+          amountDue,
           paymentBreakdown.lateFee,
           paymentBreakdown.totalPayable,
           "WALLET",
@@ -116,8 +164,8 @@ const makePayment = async (req, res) => {
         referenceId: paymentId,
         details: {
           chit_id: Number(chit_id),
-          installment_number: Number(installment_number),
-          amount_due: Number(chit.monthly_installment),
+          installment_number: installmentNumber,
+          amount_due: amountDue,
           late_fee: paymentBreakdown.lateFee,
           amount_paid: paymentBreakdown.totalPayable,
           payment_mode: "WALLET",
@@ -144,7 +192,7 @@ const makePayment = async (req, res) => {
             paymentId,
             chit_id,
             memberId,
-            installment_number,
+            installmentNumber,
             chit.late_fee_rate,
             paymentBreakdown.lateFee,
             "Late payment fee applied",
@@ -152,14 +200,15 @@ const makePayment = async (req, res) => {
         );
       }
 
-      await repay(connection,chit_id,number,paymentBreakdown.totalPayable);
-      const summary = await getMemberFinancialSummary(connection, chit, memberId);
+      await upsertMonthlyPool(connection, lockedChit, installmentNumber);
+
+      const summary = await getMemberFinancialSummary(connection, lockedChit, memberId);
       await connection.query(
         "UPDATE chit_members SET unpaid_streak = ?, status = ? WHERE chit_id = ? AND member_id = ?",
         [summary.unpaidCount, summary.isDefaulter ? "DEFAULTER" : "PAID_CURRENT", chit_id, memberId]
       );
 
-      await upsertMonthlyPool(connection, chit, installment_number);
+      const chitStatus = await syncFixedChitSettlement(connection, lockedChit);
 
       let meritScoreDelta = 0;
       if (paymentBreakdown.paymentStatus === 'PAID_ON_TIME') {
@@ -175,7 +224,6 @@ const makePayment = async (req, res) => {
         );
       }
 
-      await connection.query("INSERT INTO notifications (user_id, type, message) VALUES (?, 'PAYMENT_RECEIPT', ?)", [memberId, `Installment ${installment_number} paid for ${chit.group_name}. Amount: Rs.${paymentBreakdown.totalPayable}.`]);
       await connection.commit();
       connection.release();
 
@@ -183,14 +231,15 @@ const makePayment = async (req, res) => {
         message: "Payment recorded successfully",
         payment: {
           payment_id: paymentId,
-          installment_number: Number(installment_number),
+          installment_number: installmentNumber,
           due_date: dueDate,
-          amount_due: Number(chit.monthly_installment),
+          amount_due: amountDue,
           late_fee: paymentBreakdown.lateFee,
           amount_paid: paymentBreakdown.totalPayable,
           payment_status: paymentBreakdown.paymentStatus,
         },
         summary,
+        chit_status: chitStatus,
       });
     } catch (err) {
       await connection.rollback();
@@ -201,7 +250,14 @@ const makePayment = async (req, res) => {
     if (error.code === "ER_DUP_ENTRY") {
       return res.status(400).json({ message: "Payment already recorded for this installment" });
     }
-    if (error.message === "Insufficient wallet balance") {
+    if (
+      [
+        "Insufficient wallet balance",
+        "Payment already recorded for this installment",
+        "This chit group is not accepting payments now.",
+        "Installment month is outside this chit duration.",
+      ].includes(error.message)
+    ) {
       return res.status(400).json({ message: error.message });
     }
 
@@ -269,9 +325,12 @@ const getPaymentStatus = async (req, res) => {
       return res.status(200).json({
         chit: {
           chit_id: chit.chit_id,
+          type: chit.type,
+          chit_format: chit.chit_format,
           group_name: chit.group_name,
           chit_value: chit.chit_value,
           monthly_installment: chit.monthly_installment,
+          post_availing_installment: chit.post_availing_installment,
           duration_months: chit.duration_months,
           start_date: chit.start_date,
         },
@@ -290,17 +349,49 @@ const getPaymentStatus = async (req, res) => {
     }
 
     const summary = await getMemberFinancialSummary(dbPromise, chit, memberId);
+    const [monthlyRules] = await dbPromise.query(
+      "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
+      [chitId]
+    );
+    const installmentSchedule = Array.from(
+      { length: Number(chit.duration_months || 0) },
+      (_, index) => {
+        const installmentNumber = index + 1;
+        const amountDue =
+          chit.type === "FIXED"
+            ? getFixedChitInstallmentAmount({
+                chit,
+                monthlyRules,
+                assignedMonth: membership.assigned_month,
+                installmentNumber,
+              })
+            : Number(chit.monthly_installment || 0);
+
+        return {
+          installment_number: installmentNumber,
+          amount_due: amountDue,
+          is_post_availing:
+            chit.type === "FIXED" &&
+            Number(membership.assigned_month || 0) > 0 &&
+            installmentNumber > Number(membership.assigned_month),
+        };
+      }
+    );
 
     return res.status(200).json({
       chit: {
         chit_id: chit.chit_id,
+        type: chit.type,
+        chit_format: chit.chit_format,
         chit_value: chit.chit_value,
         monthly_installment: chit.monthly_installment,
+        post_availing_installment: chit.post_availing_installment,
         duration_months: chit.duration_months,
         start_date: chit.start_date,
       },
       membership,
       summary,
+      installment_schedule: installmentSchedule,
     });
   } catch (error) {
     return res.status(500).json({ message: error.message });

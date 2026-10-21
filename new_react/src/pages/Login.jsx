@@ -1,9 +1,11 @@
+import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
-import apiClient from "../api/client";
 import { loginUser } from "../api/authApi";
 import { useNavigate } from "react-router-dom";
+import { getRole, getToken, saveAuthSession } from "../utils/authStorage";
 
 function Login() {
+  const {t}=useLanguage();
   const navigate = useNavigate();
 
   const [form, setForm] = useState({
@@ -14,15 +16,12 @@ function Login() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!sessionStorage.getItem("token")) return;
-    let active = true;
-    apiClient.get('/profile').then(({ data }) => {
-      if (!active) return;
-      sessionStorage.setItem('role', data.user.role);
-      sessionStorage.setItem('user', JSON.stringify({ id:data.user.user_id, role:data.user.role, name:data.user.name, phone:data.user.phone }));
-      navigate(data.user.role === 'ADMIN' ? '/admin' : '/member', { replace:true });
-    }).catch(() => { /* The login form remains available when a session cannot be resumed. */ });
-    return () => { active = false; };
+    const token = getToken();
+    const role = getRole();
+
+    if (!token) return;
+
+    navigate(role === "ADMIN" ? "/admin" : "/member", { replace: true });
   }, [navigate]);
 
   const handleChange = (e) => {
@@ -45,17 +44,15 @@ function Login() {
     try {
       const res = await loginUser(form);
 
-      sessionStorage.setItem("token", res.data.token);
-      sessionStorage.setItem("role", res.data.role);
-      sessionStorage.setItem(
-        "user",
-        JSON.stringify({
+      saveAuthSession({
+        token: res.data.token,
+        role: res.data.role,
+        user: {
           id: res.data.user_id,
-          name: res.data.name,
           role: res.data.role,
           phone: form.phone,
-        })
-      );
+        },
+      });
 
       if (res.data.role === "ADMIN") {
         navigate("/admin");
@@ -93,7 +90,7 @@ function Login() {
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label" htmlFor="phone">Phone Number</label>
+            <label className="form-label" htmlFor="phone">{t("Phone Number")}</label>
             <input
               id="phone"
               name="phone"
@@ -107,7 +104,7 @@ function Login() {
           </div>
 
           <div className="form-group">
-            <label className="form-label" htmlFor="password">Password</label>
+            <label className="form-label" htmlFor="password">{t("Password")}</label>
             <input
               id="password"
               name="password"

@@ -1,13 +1,15 @@
-import useLiveRefresh from "../hooks/useLiveRefresh";
+import {useLanguage} from '../languageContext';
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getChits, sendReminder } from "../api/chitApi";
 import { getPaymentStatus, makePayment } from "../api/paymentApi";
 import { getWalletDetails } from "../api/walletApi";
+import { getRole } from "../utils/authStorage";
 
 function PaymentPage() {
+  const {t}=useLanguage();
   const navigate = useNavigate();
-  const role = sessionStorage.getItem("role");
+  const role = getRole();
   const [chits, setChits] = useState([]);
   const [selectedChitId, setSelectedChitId] = useState("");
   const [selectedChit, setSelectedChit] = useState(null);
@@ -20,6 +22,13 @@ function PaymentPage() {
     payment_date: new Date().toISOString().split("T")[0],
     notes: "",
   });
+
+  const selectedInstallment = paymentStatus?.installment_schedule?.find(
+    (item) => Number(item.installment_number) === Number(form.installment_number)
+  );
+  const selectedInstallmentAmount = Number(selectedInstallment?.amount_due || 0);
+  const unpaidInstallments = paymentStatus?.summary?.unpaidInstallments || [];
+  const hasNoRemainingDues = role === "MEMBER" && paymentStatus && unpaidInstallments.length === 0;
 
   const loadChits = useCallback(async () => {
     try {
@@ -63,17 +72,14 @@ function PaymentPage() {
       setSelectedChit(chosen || null);
       const data = await getPaymentStatus(chitId);
       setPaymentStatus(data);
-      if(data.summary) setForm(prev=>({...prev,installment_number:data.summary.nextInstallment || '',payment_date:data.summary.effectiveDate}));
+      if (role === "MEMBER") {
+        const nextUnpaid = data.summary?.unpaidInstallments?.[0] || "";
+        setForm((current) => ({ ...current, installment_number: nextUnpaid ? String(nextUnpaid) : "" }));
+      }
     } catch {
       setPaymentStatus(null);
     }
   };
-
-  useLiveRefresh(async () => {
-    await loadChits();
-    if (selectedChitId) await loadPaymentStatus(selectedChitId);
-    if (role === "MEMBER") await fetchWallet();
-  });
 
   const handleChitChange = async (event) => {
     const chitId = event.target.value;
@@ -89,6 +95,24 @@ function PaymentPage() {
     event.preventDefault();
     if (!form.installment_number || !form.payment_date) {
       alert("Please enter both the installment number and payment date.");
+      return;
+    }
+
+    if (hasNoRemainingDues) {
+      alert("All installments for this chit group are already paid.");
+      return;
+    }
+
+    const installmentNumber = Number(form.installment_number);
+    const durationMonths = Number(paymentStatus?.chit?.duration_months || selectedChit?.duration_months || 0);
+
+    if (!Number.isInteger(installmentNumber) || installmentNumber < 1 || installmentNumber > durationMonths) {
+      alert("Installment month is outside this chit duration.");
+      return;
+    }
+
+    if (!selectedInstallment || !unpaidInstallments.map(Number).includes(installmentNumber)) {
+      alert("This installment is already paid or is not currently due.");
       return;
     }
 
@@ -131,7 +155,7 @@ function PaymentPage() {
         <div className="nav-brand">🪙 Smart Chit Fund</div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate(role === "ADMIN" ? "/admin" : "/member")}>
-            Dashboard
+            {t("Dashboard")}
           </button>
         </div>
       </nav>
@@ -156,7 +180,7 @@ function PaymentPage() {
               <option value="">Choose an active chit group</option>
               {chits.map((chit) => (
                 <option key={chit.chit_id} value={chit.chit_id}>
-                  Chit #{chit.chit_id} — Value: ₹{Number(chit.chit_value).toLocaleString("en-IN")} (Installment: ₹{Number(chit.monthly_installment).toLocaleString("en-IN")})
+                  Chit #{chit.chit_id} — Value: ₹{Number(chit.chit_value).toLocaleString("en-IN")} ({chit.type === "FIXED" ? `Non-Auction ${chit.chit_format || "CF2"}` : "Auction"})
                 </option>
               ))}
             </select>
@@ -171,7 +195,7 @@ function PaymentPage() {
             <div>
               {role === "MEMBER" && (
                 <div className="glass-card">
-                  <h2 className="mb-4">Submit Installment Payment</h2>{paymentStatus?.summary?.pendingDues === 0 && <p>No dues till the current month. {paymentStatus.summary.nextOpeningDate ? `Next installment opens ${paymentStatus.summary.nextOpeningDate}` : "All installments are settled."}</p>}
+                  <h2 className="mb-4">Submit Installment Payment</h2>
                   
                   {/* Balance Widget */}
                   {wallet && (
@@ -184,20 +208,25 @@ function PaymentPage() {
                           </h3>
                         </div>
                         <div>
-                          <span style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>Installment Due</span>
+                          <span style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
+                            Selected Month Due
+                          </span>
                           <h3 style={{ color: "var(--text-primary)", fontSize: "1.5rem", fontFamily: "var(--font-display)", fontWeight: "800", marginTop: "0.2rem" }}>
-                            ₹{Number(selectedChit.monthly_installment).toLocaleString("en-IN")}
+                            ₹{selectedInstallmentAmount.toLocaleString("en-IN")}
                           </h3>
+                          {selectedInstallment?.is_post_availing && (
+                            <span className="badge badge-primary">Post-availing</span>
+                          )}
                         </div>
                       </div>
 
                       {/* Insufficient Funds Warning */}
-                      {Number(wallet.balance) < Number(selectedChit.monthly_installment) && (
+                      {Number(wallet.balance) < selectedInstallmentAmount && (
                         <div className="alert alert-danger" style={{ marginTop: "1rem", marginBottom: 0, flexDirection: "column", gap: "0.5rem" }}>
                           <div>
-                            <strong>⚠️ Insufficient Wallet Credits!</strong>
+                            <strong>Insufficient Wallet Credits</strong>
                             <p style={{ fontSize: "0.85rem", marginTop: "0.2rem" }}>
-                              Your current wallet balance is ₹{Number(wallet.balance).toLocaleString("en-IN")} which is less than the required ₹{Number(selectedChit.monthly_installment).toLocaleString("en-IN")} monthly installment.
+                              Your current wallet balance is ₹{Number(wallet.balance).toLocaleString("en-IN")} which is less than the required ₹{selectedInstallmentAmount.toLocaleString("en-IN")} installment.
                             </p>
                           </div>
                           <button className="btn btn-primary mt-4" style={{ width: "100%", padding: "0.5rem 1rem", fontSize: "0.85rem" }} onClick={() => navigate("/wallet")}>
@@ -208,31 +237,45 @@ function PaymentPage() {
                     </div>
                   )}
 
-                  {wallet && Number(wallet.balance) >= Number(selectedChit.monthly_installment) && (
+                  {hasNoRemainingDues && (
+                    <div className="alert alert-success" style={{ marginBottom: 0 }}>
+                      All dues are cleared for this chit group. No more installment payment is required.
+                    </div>
+                  )}
+
+                  {wallet && !hasNoRemainingDues && selectedInstallment && Number(wallet.balance) >= selectedInstallmentAmount && (
                     <form onSubmit={handleSubmit}>
                       <div className="grid-2">
                         <div className="form-group">
                           <label className="form-label" htmlFor="installment_number">Installment Month #</label>
-                          <input
-                            readOnly={selectedChit.type === "AUCTION"}
-                            min="1" max={selectedChit.duration_months}
+                          <select
                             id="installment_number"
                             name="installment_number"
-                            type="number"
-                            className="form-input"
-                            placeholder="e.g. 1"
+                            className="form-select"
                             value={form.installment_number}
                             onChange={(event) =>
                               setForm((current) => ({ ...current, installment_number: event.target.value }))
                             }
                             required
-                          />
+                          >
+                            <option value="">Select unpaid month</option>
+                            {unpaidInstallments.map((month) => {
+                              const scheduleItem = paymentStatus?.installment_schedule?.find(
+                                (item) => Number(item.installment_number) === Number(month)
+                              );
+
+                              return (
+                                <option key={month} value={month}>
+                                  {t("Month")} {month} - ₹{Number(scheduleItem?.amount_due || 0).toLocaleString("en-IN")}
+                                </option>
+                              );
+                            })}
+                          </select>
                         </div>
 
                         <div className="form-group">
                           <label className="form-label" htmlFor="payment_date">Payment Date</label>
                           <input
-                            readOnly
                             id="payment_date"
                             name="payment_date"
                             type="date"
@@ -263,11 +306,13 @@ function PaymentPage() {
 
                       <div className="alert alert-info mt-4" style={{ margin: "1rem 0" }}>
                         <p style={{ fontSize: "0.85rem" }}>
-                          Fine for the selected oldest month: ₹{paymentStatus?.summary?.obligations?.[0]?.fine || 0}. Fines follow the group’s configured ranges.
+                          Amount for selected month: <strong>₹{selectedInstallmentAmount.toLocaleString("en-IN")}</strong>
+                          {selectedInstallment?.is_post_availing ? " (post-availing installment)." : "."}
+                          {" "}Payments made after their monthly due dates automatically attract a <strong>2% late fee penalty</strong>.
                         </p>
                       </div>
 
-                      <button type="submit" className="btn btn-success" style={{ width: "100%", marginTop: "1rem" }} disabled={loading || !paymentStatus?.summary?.nextInstallment}>
+                      <button type="submit" className="btn btn-success" style={{ width: "100%", marginTop: "1rem" }} disabled={loading}>
                         {loading ? "Processing Payment..." : "Deduct and Pay from Wallet"}
                       </button>
                     </form>
@@ -297,7 +342,7 @@ function PaymentPage() {
                                 <th>Phone</th>
                                 <th>Unpaid Months</th>
                                 <th>Late Penalty</th>
-                                <th className="text-right">Action</th>
+                                <th className="text-right">{t("Action")}</th>
                               </tr>
                             </thead>
                             <tbody>

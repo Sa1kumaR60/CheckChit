@@ -19,15 +19,95 @@ const getAdminDashboard = async (req, res) => {
       `
         SELECT
           c.*,
-          COUNT(DISTINCT cm.member_id) AS joined_members,
-          COUNT(DISTINCT CASE WHEN cm.status = 'DEFAULTER' THEN cm.member_id END) AS defaulter_count,
-          COUNT(DISTINCT CASE WHEN p.payment_status = 'PAID_ON_TIME' THEN p.payment_id END) AS on_time_payments,
-          COUNT(DISTINCT CASE WHEN p.payment_status = 'LATE_PAYMENT' THEN p.payment_id END) AS late_payments
+          COALESCE(member_stats.joined_members, 0) AS joined_members,
+          COALESCE(member_stats.defaulter_count, 0) AS defaulter_count,
+          COALESCE(payment_stats.payment_count, 0) AS payment_count,
+          COALESCE(payment_stats.total_paid_amount, 0) AS total_collected,
+          COALESCE(payment_stats.on_time_payments, 0) AS on_time_payments,
+          COALESCE(payment_stats.late_payments, 0) AS late_payments,
+          COALESCE(payout_stats.total_released, 0) AS total_payouts_released,
+          COALESCE(payout_stats.released_count, 0) AS released_payout_count,
+          COALESCE(pool_stats.cash_pool_amount, 0) AS cash_pool_amount,
+          COALESCE(pool_stats.locked_auction_amount, 0) AS locked_auction_amount,
+          CASE WHEN c.commission_model = 'CF2_RESERVE' THEN COALESCE(payment_stats.total_paid_amount, 0) - COALESCE(payout_stats.total_released, 0) - COALESCE(group_commission.amount, 0) - COALESCE(final_settlement.amount, 0)
+            ELSE COALESCE(pool_stats.reserve_fund, 0) END AS reserve_fund,
+          COALESCE(final_settlement.amount, 0) AS final_balance_transferred,
+          CASE WHEN c.type = 'FIXED' AND (c.chit_format = 'CF2' OR c.commission_model = 'MONTHLY_DEDUCTED')
+            THEN COALESCE(group_commission.amount, 0)
+            ELSE COALESCE(pool_stats.commission_earned, 0) +
+            CASE
+              WHEN c.type = 'FIXED'
+               AND c.chit_format = 'CF1'
+               AND c.status IN ('COMPLETED', 'CLOSED')
+              THEN ROUND(c.chit_value * c.admin_commission_rate, 2)
+              ELSE 0
+            END
+          END AS commission_earned,
+          COALESCE(pool_stats.pending_installments, 0) AS pending_installments,
+          COALESCE(auction_stats.open_auction_count, 0) AS open_auction_count,
+          COALESCE(auction_stats.completed_auction_count, 0) AS completed_auction_count,
+          COALESCE(auction_stats.total_auction_count, 0) AS total_auction_count,
+          CASE
+            WHEN c.type = 'FIXED' AND (c.chit_format = 'CF2' OR c.commission_model = 'MONTHLY_DEDUCTED') THEN c.admin_commission_amount
+            ELSE ROUND(c.chit_value * c.admin_commission_rate, 2)
+          END AS configured_commission_amount
         FROM chits c
-        LEFT JOIN chit_members cm ON cm.chit_id = c.chit_id
-        LEFT JOIN payments p ON p.chit_id = c.chit_id
+        LEFT JOIN (SELECT chit_id, SUM(amount) AS amount FROM fixed_chit_commissions GROUP BY chit_id)
+          group_commission ON group_commission.chit_id = c.chit_id
+        LEFT JOIN fixed_chit_final_settlements final_settlement ON final_settlement.chit_id = c.chit_id
+        LEFT JOIN (
+          SELECT
+            chit_id,
+            COUNT(DISTINCT member_id) AS joined_members,
+            COUNT(DISTINCT CASE WHEN status = 'DEFAULTER' THEN member_id END) AS defaulter_count
+          FROM chit_members
+          GROUP BY chit_id
+        ) member_stats ON member_stats.chit_id = c.chit_id
+        LEFT JOIN (
+          SELECT
+            p.chit_id,
+            COUNT(*) AS payment_count,
+            COALESCE(SUM(p.amount_paid), 0) AS total_paid_amount,
+            COUNT(CASE WHEN p.payment_status = 'PAID_ON_TIME' THEN 1 END) AS on_time_payments,
+            COUNT(CASE WHEN p.payment_status = 'LATE_PAYMENT' THEN 1 END) AS late_payments
+          FROM payments p
+          JOIN chits pc ON pc.chit_id = p.chit_id
+          WHERE p.installment_number BETWEEN 1 AND pc.duration_months
+          GROUP BY p.chit_id
+        ) payment_stats ON payment_stats.chit_id = c.chit_id
+        LEFT JOIN (
+          SELECT chit_id, SUM(amount) AS total_released, COUNT(*) AS released_count
+          FROM fixed_chit_payouts GROUP BY chit_id
+        ) payout_stats ON payout_stats.chit_id = c.chit_id
+        LEFT JOIN (
+          SELECT
+            mp.chit_id,
+            COALESCE(SUM(mp.pool_amount), 0) AS cash_pool_amount,
+            COALESCE(SUM(
+              CASE
+                WHEN mp.status = 'SETTLED' THEN mp.winner_payout
+                WHEN mp.status = 'LOCKED' THEN GREATEST(0, mp.pool_amount - mp.commission_amount - mp.reserve_amount)
+                ELSE 0
+              END
+            ), 0) AS locked_auction_amount,
+            COALESCE(SUM(mp.reserve_amount), 0) AS reserve_fund,
+            COALESCE(SUM(mp.commission_amount), 0) AS commission_earned,
+            COALESCE(SUM(mp.pending_installment_amount), 0) AS pending_installments
+          FROM monthly_pools mp
+          JOIN chits pc ON pc.chit_id = mp.chit_id
+          WHERE mp.installment_number BETWEEN 1 AND pc.duration_months
+          GROUP BY mp.chit_id
+        ) pool_stats ON pool_stats.chit_id = c.chit_id
+        LEFT JOIN (
+          SELECT
+            chit_id,
+            COUNT(*) AS total_auction_count,
+            COUNT(CASE WHEN status IN ('OPEN', 'RUNNING') THEN 1 END) AS open_auction_count,
+            COUNT(CASE WHEN status = 'COMPLETED' THEN 1 END) AS completed_auction_count
+          FROM auctions
+          GROUP BY chit_id
+        ) auction_stats ON auction_stats.chit_id = c.chit_id
         WHERE c.admin_id = ?
-        GROUP BY c.chit_id
         ORDER BY c.start_date DESC
       `,
       [adminId]
@@ -38,7 +118,7 @@ const getAdminDashboard = async (req, res) => {
         SELECT a.*, c.chit_value
         FROM auctions a
         JOIN chits c ON c.chit_id = a.chit_id
-        WHERE c.admin_id = ? AND a.status = 'RUNNING'
+        WHERE c.admin_id = ? AND a.status IN ('OPEN', 'RUNNING')
         ORDER BY a.started_at DESC
       `,
       [adminId]
@@ -78,6 +158,7 @@ const getAdminDashboard = async (req, res) => {
         FROM monthly_pools mp
         JOIN chits c ON c.chit_id = mp.chit_id
         WHERE c.admin_id = ?
+          AND mp.installment_number BETWEEN 1 AND c.duration_months
       `,
       [adminId]
     );
@@ -108,7 +189,7 @@ const getAdminDashboard = async (req, res) => {
       finance: {
         total_collected: Number(finance?.total_collected || 0),
         locked_auction_amount: Number(finance?.locked_auction_amount || 0),
-        reserve_fund: Number(finance?.reserve_fund || 0),
+        reserve_fund: chits.reduce((total, chit) => total + Number(chit.reserve_fund || 0), 0),
         commission_earned: Number(finance?.commission_earned || 0),
         pending_installments: Number(finance?.pending_installments || 0),
         available_balance: Number(adminWallet?.balance || 0),
@@ -171,7 +252,7 @@ const getMemberDashboard = async (req, res) => {
         FROM auctions a
         JOIN chit_members cm ON cm.chit_id = a.chit_id
         JOIN chits c ON c.chit_id = a.chit_id
-        WHERE cm.member_id = ? AND a.status = 'RUNNING'
+        WHERE cm.member_id = ? AND a.status = 'OPEN'
         ORDER BY a.started_at DESC
       `,
       [memberId]

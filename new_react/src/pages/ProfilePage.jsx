@@ -1,45 +1,39 @@
-import useLiveRefresh from "../hooks/useLiveRefresh";
-import { getWalletDetails } from "../api/walletApi";
-import useAppInfo from "../hooks/useAppInfo";
+import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import ProfilePhoto from "../components/ProfilePhoto";
+import KycVerificationPanel from "../components/KycVerificationPanel";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   getProfile,
   updateProfile,
-  uploadAvatar,
-  deleteAvatar,
-  initiateKyc,
-  getKycDetails,
+  getKycStatus,
   getNotificationPreferences,
   updateNotificationPreferences,
   getAdminSettlementAccount,
   updateAdminSettlementAccount,
   getAdminChitDefaults,
   updateAdminChitDefaults,
-  getPendingKycQueue,
-  reviewMemberKyc,
   getActiveSessions,
   logoutSession,
   logoutOtherDevices,
   deactivateAccount,
 } from "../api/profileApi";
+import { clearAuthSession } from "../utils/authStorage";
 
 function ProfilePage() {
-  const appInfo = useAppInfo();
+  const {t}=useLanguage();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [userProfile, setUserProfile] = useState(null);
   const [kycData, setKycData] = useState(null);
   const [kycHistory, setKycHistory] = useState([]);
   const [walletData, setWalletData] = useState(null);
-  const [activeTab, setActiveTab] = useState("personal");
+  const [activeTab, setActiveTab] = useState(searchParams.get("tab") === "kyc" ? "kyc" : "personal");
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState({ type: "", text: "" });
 
   // Form States
   const [name, setName] = useState("");
-  const [avatarFile, setAvatarFile] = useState(null);
-  const [avatarPreview, setAvatarPreview] = useState(null);
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   // Notification preferences
   const [notifPrefs, setNotifPrefs] = useState({
@@ -68,21 +62,11 @@ function ProfilePage() {
     default_late_fee_rate: 0.02,
   });
 
-  // Admin KYC Review Queue
-  const [kycQueue, setKycQueue] = useState([]);
-  const [selectedKycReview, setSelectedKycReview] = useState(null);
-  const [rejectionReason, setRejectionReason] = useState("");
-
   // Sessions State
   const [sessions, setSessions] = useState([]);
 
   // Deactivation state
   const [deactivateReason, setDeactivateReason] = useState("");
-
-  useEffect(() => {
-    const url = userProfile?.avatarUrl;
-    return () => { if (url?.startsWith("blob:")) URL.revokeObjectURL(url); };
-  }, [userProfile?.avatarUrl]);
 
   const loadData = async () => {
     setLoading(true);
@@ -92,8 +76,8 @@ function ProfilePage() {
       setName(data.user.name);
       setWalletData(data.wallet);
 
-      const kycRes = await getKycDetails();
-      setKycData(kycRes.kyc);
+      const kycRes = await getKycStatus();
+      setKycData({ ...kycRes.kyc, configuration: kycRes.configuration });
       setKycHistory(kycRes.history || []);
 
       const prefs = await getNotificationPreferences();
@@ -109,8 +93,6 @@ function ProfilePage() {
         const defs = await getAdminChitDefaults();
         if (defs) setChitDefaults(defs);
 
-        const queue = await getPendingKycQueue();
-        if (queue) setKycQueue(queue);
       }
       setMessage({ type: "", text: "" });
     } catch (err) {
@@ -123,63 +105,6 @@ function ProfilePage() {
   useEffect(() => {
     loadData();
   }, []);
-
-  const handleAvatarSelect = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const validMimes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
-    if (!validMimes.includes(file.type)) {
-      alert("Invalid image format. Please select a JPEG, PNG, or WEBP image.");
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      alert("File size exceeds 2MB limit.");
-      return;
-    }
-    setAvatarFile(file);
-    const objectUrl = URL.createObjectURL(file);
-    setAvatarPreview(objectUrl);
-  };
-
-  const handleCancelAvatarSelect = () => {
-    if (avatarPreview) {
-      URL.revokeObjectURL(avatarPreview);
-    }
-    setAvatarFile(null);
-    setAvatarPreview(null);
-  };
-
-  const handleSaveAvatar = async () => {
-    if (!avatarFile) return;
-    setUploadingAvatar(true);
-    try {
-      const formData = new FormData();
-      formData.append("avatar", avatarFile);
-      const res = await uploadAvatar(formData);
-      setMessage({ type: "success", text: res.message || "Profile photo updated successfully!" });
-      handleCancelAvatarSelect();
-      loadData();
-    } catch (err) {
-      setMessage({ type: "danger", text: err.response?.data?.message || "Failed to upload profile photo." });
-    } finally {
-      setUploadingAvatar(false);
-    }
-  };
-
-  const handleDeleteAvatar = async () => {
-    if (!window.confirm("Are you sure you want to remove your profile photo?")) return;
-    setUploadingAvatar(true);
-    try {
-      const res = await deleteAvatar();
-      setMessage({ type: "success", text: res.message || "Profile photo removed." });
-      handleCancelAvatarSelect();
-      loadData();
-    } catch (err) {
-      setMessage({ type: "danger", text: err.response?.data?.message || "Failed to remove profile photo." });
-    } finally {
-      setUploadingAvatar(false);
-    }
-  };
 
   const handleUpdatePersonal = async (e) => {
     e.preventDefault();
@@ -223,23 +148,6 @@ function ProfilePage() {
     }
   };
 
-  const handleReviewKyc = async (decision) => {
-    if (!selectedKycReview) return;
-    try {
-      await reviewMemberKyc({
-        kycId: selectedKycReview.kyc_id,
-        decision,
-        rejectionReason,
-      });
-      alert(`KYC submission ${decision.toLowerCase()} successfully!`);
-      setSelectedKycReview(null);
-      setRejectionReason("");
-      loadData();
-    } catch (err) {
-      alert(err.response?.data?.message || "Error reviewing KYC");
-    }
-  };
-
   const handleLogoutOtherDevices = async () => {
     if (!window.confirm("Are you sure you want to log out from all other active devices?")) return;
     try {
@@ -256,19 +164,12 @@ function ProfilePage() {
     try {
       await deactivateAccount(deactivateReason);
       alert("Your account has been deactivated.");
-      sessionStorage.clear();
+      clearAuthSession();
       navigate("/");
     } catch (err) {
       alert(err.response?.data?.message || "Cannot deactivate account at this time.");
     }
   };
-
-  useLiveRefresh(async () => {
-    if (activeTab === 'kyc') { const result = await getKycDetails(); setKycData(result.kyc); setKycHistory(result.history || []); }
-    if (activeTab === 'wallet') { const result = await getWalletDetails(); setWalletData(result.wallet); }
-    if (activeTab === 'security') setSessions(await getActiveSessions());
-    if (activeTab === 'kyc_queue') setKycQueue(await getPendingKycQueue());
-  });
 
   if (loading) {
     return <div className="glass-container text-center" style={{ padding: "4rem 0" }}>Loading Profile...</div>;
@@ -287,8 +188,8 @@ function ProfilePage() {
           <button className="btn btn-secondary" onClick={() => navigate(isMember ? "/member" : "/admin")}>
             ← Dashboard
           </button>
-          <button className="btn btn-danger" onClick={() => { sessionStorage.clear(); navigate("/"); }}>
-            Logout
+          <button className="btn btn-danger" onClick={() => { clearAuthSession(); navigate("/"); }}>
+            {t("Logout")}
           </button>
         </div>
       </nav>
@@ -296,25 +197,7 @@ function ProfilePage() {
       <div className="glass-container">
         {/* Profile Banner */}
         <div className="glass-card mb-8" style={{ display: "flex", alignItems: "center", gap: "1.5rem", flexWrap: "wrap" }}>
-          <div style={{
-            width: "80px",
-            height: "80px",
-            borderRadius: "50%",
-            background: "var(--primary)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: "2.5rem",
-            color: "#fff",
-            overflow: "hidden",
-            flexShrink: 0
-          }}>
-            {(avatarPreview || userProfile?.avatarUrl) ? (
-              <img src={avatarPreview || userProfile.avatarUrl} alt="Avatar" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-            ) : (
-              userProfile?.name?.charAt(0) || "U"
-            )}
-          </div>
+          <ProfilePhoto user={userProfile} onChange={avatarUrl => setUserProfile(current => ({ ...current, avatarUrl }))} />
           <div style={{ flex: 1 }}>
             <h1 style={{ margin: 0, fontSize: "1.75rem" }}>{userProfile?.name}</h1>
             <p style={{ color: "var(--text-secondary)", margin: "0.25rem 0" }}>
@@ -322,64 +205,13 @@ function ProfilePage() {
             </p>
             <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
               <span className={`badge badge-${userProfile?.verification_status === "VERIFIED" ? "success" : "warning"}`}>
-                KYC {userProfile?.verification_status}
+                KYC {kycData?.simulated ? "Simulation passed" : kycData?.eligible ? "Verified" : "Not verified"}
               </span>
               <span className="badge badge-accent">Merit Score: {userProfile?.merit_score}/100</span>
             </div>
           </div>
 
-          {/* Profile Photo Controls */}
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", alignItems: "flex-end" }}>
-            <input
-              type="file"
-              id="avatarFileInput"
-              accept="image/jpeg,image/jpg,image/png,image/webp"
-              onChange={handleAvatarSelect}
-              style={{ display: "none" }}
-            />
-            
-            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-              {!avatarFile ? (
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => document.getElementById("avatarFileInput").click()}
-                  disabled={uploadingAvatar}
-                >
-                  📷 {userProfile?.avatarUrl ? "Change Photo" : "Upload Photo"}
-                </button>
-              ) : (
-                <>
-                  <button
-                    className="btn btn-primary"
-                    onClick={handleSaveAvatar}
-                    disabled={uploadingAvatar}
-                  >
-                    {uploadingAvatar ? "Saving..." : "Save Photo"}
-                  </button>
-                  <button
-                    className="btn btn-secondary"
-                    onClick={handleCancelAvatarSelect}
-                    disabled={uploadingAvatar}
-                  >
-                    Cancel
-                  </button>
-                </>
-              )}
 
-              {userProfile?.avatarUrl && !avatarFile && (
-                <button
-                  className="btn btn-danger"
-                  onClick={handleDeleteAvatar}
-                  disabled={uploadingAvatar}
-                >
-                  Remove Photo
-                </button>
-              )}
-            </div>
-            <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-              JPEG, PNG or WEBP (Max 2MB)
-            </span>
-          </div>
         </div>
 
         {message.text && <div className={`alert alert-${message.type} mb-6`}>{message.text}</div>}
@@ -389,21 +221,20 @@ function ProfilePage() {
           <button className={`btn ${activeTab === "personal" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("personal")}>Personal Info</button>
           <button className={`btn ${activeTab === "kyc" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("kyc")}>KYC & Verification</button>
           {isMember && <button className={`btn ${activeTab === "wallet" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("wallet")}>Wallet Summary</button>}
-          {!isMember && <button className={`btn ${activeTab === "kyc_queue" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("kyc_queue")}>KYC Review Queue ({kycQueue.length})</button>}
           {!isMember && <button className={`btn ${activeTab === "settlement" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("settlement")}>Settlement Account</button>}
           {!isMember && <button className={`btn ${activeTab === "defaults" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("defaults")}>Chit Defaults</button>}
-          <button className={`btn ${activeTab === "notifications" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("notifications")}>Notification Preferences</button>
-          <button className={`btn ${activeTab === "security" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("security")}>Security & Sessions</button>
-          <button className={`btn ${activeTab === "account" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("account")}>Account Management</button>
+          <button className={`btn ${activeTab === "notifications" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("notifications")}>{t("Notification Preferences")}</button>
+          <button className={`btn ${activeTab === "security" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("security")}>{t("Security & Sessions")}</button>
+          <button className={`btn ${activeTab === "account" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("account")}>{t("Account Management")}</button>
         </div>
 
         {/* TAB 1: Personal Info */}
         {activeTab === "personal" && (
           <div className="glass-card">
-            <h2 className="mb-4">Personal Information</h2>
+            <h2 className="mb-4">{t("Personal Information")}</h2>
             <form onSubmit={handleUpdatePersonal}>
               <div className="form-group mb-4">
-                <label className="form-label">Full Name</label>
+                <label className="form-label">{t("Full Name")}</label>
                 <input type="text" className="form-input" value={name} onChange={(e) => setName(e.target.value)} required />
               </div>
               <div className="form-group mb-4" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
@@ -421,70 +252,7 @@ function ProfilePage() {
           </div>
         )}
 
-        {/* TAB 2: KYC & Verification */}
-        {activeTab === "kyc" && (
-          <div className="glass-card">
-            <h2 className="mb-4">KYC Identity Verification</h2>
-
-            {kycData && (
-              <div className={`alert ${kycData.status === 'VERIFIED' ? 'alert-success' : kycData.status === 'REVIEW_REQUIRED' ? 'alert-warning' : 'alert-accent'} mb-6`}>
-                <strong>Verification Status:</strong> {kycData.status} | <strong>Provider:</strong> {kycData.verification_provider || "NONE"}
-                {kycData.rejection_reason && <p style={{ color: "var(--danger)", margin: "0.5rem 0 0 0" }}>Details / Reason: {kycData.rejection_reason}</p>}
-                {kycData.aadhaar_number_masked && (
-                  <div style={{ marginTop: "0.5rem", fontSize: "0.85rem" }}>
-                    Masked Aadhaar: <strong>{kycData.aadhaar_number_masked}</strong>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {kycData?.status !== "VERIFIED" && (
-              <div className="glass-card mb-8" style={{ border: "1px solid var(--accent-light)", padding: "1.5rem", textAlign: "center" }}>
-                <h3 className="mb-2">{appInfo?.demo ? "Demo Identity Verification" : "Digital Identity Verification via DigiLocker"}</h3>
-                <p style={{ color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-                  {appInfo?.demo ? "This creates a fictional demo identity. No Aadhaar, PAN or government account is needed." : "Verify your identity using DigiLocker / API Setu."}
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={async () => {
-                    try {
-                      const res = await initiateKyc();
-                      if (res.redirectUrl) {
-                        window.location.href = res.redirectUrl;
-                      }
-                    } catch (err) {
-                      const msg = err.response?.data?.message || err.message || "Failed to initiate DigiLocker verification.";
-                      alert(msg);
-                    }
-                  }}
-                  style={{ padding: "0.75rem 1.5rem", fontSize: "1rem" }}
-                >
-                  {appInfo?.demo ? "Complete Demo Verification" : "🔒 Start DigiLocker Identity Verification"}
-                </button>
-              </div>
-            )}
-
-            <h3 className="mb-3">KYC Timeline History</h3>
-            {kycHistory.length === 0 ? (
-              <p style={{ color: "var(--text-muted)" }}>No submission history records found.</p>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                {kycHistory.map((item) => (
-                  <div key={item.history_id} className="glass-card" style={{ padding: "0.75rem 1rem", margin: 0 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
-                      <strong>Action: {item.action_type} ({item.status})</strong>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>{new Date(item.performed_at).toLocaleString()}</span>
-                    </div>
-                    <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", margin: "0.25rem 0 0 0" }}>
-                      Performed By: {item.actor_name} {item.rejection_reason && `| Reason: ${item.rejection_reason}`}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        {activeTab === "kyc" && <KycVerificationPanel kyc={kycData} history={kycHistory} />}
 
         {/* TAB 3: Member Wallet Summary */}
         {activeTab === "wallet" && isMember && (
@@ -497,66 +265,6 @@ function ProfilePage() {
             <div className="btn-group">
               <button className="btn btn-primary" onClick={() => navigate("/wallet")}>Go to Full Wallet & Transactions Panel</button>
             </div>
-          </div>
-        )}
-
-        {/* TAB 4: Admin KYC Review Queue */}
-        {activeTab === "kyc_queue" && !isMember && (
-          <div className="glass-card">
-            <h2 className="mb-4">Pending Member KYC Submissions ({kycQueue.length})</h2>
-            {kycQueue.length === 0 ? (
-              <p style={{ color: "var(--text-muted)" }}>No pending KYC submissions to review.</p>
-            ) : (
-              <div style={{ overflowX: "auto" }}>
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Member Name</th>
-                      <th>Phone</th>
-                      <th>Masked PAN</th>
-                      <th>Masked Aadhaar</th>
-                      <th>Submitted At</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {kycQueue.map((item) => (
-                      <tr key={item.kyc_id}>
-                        <td>{item.name}</td>
-                        <td>{item.phone}</td>
-                        <td>{item.pan_number_masked}</td>
-                        <td>{item.aadhaar_number_masked}</td>
-                        <td>{new Date(item.submitted_at).toLocaleDateString()}</td>
-                        <td>
-                          <button className="btn btn-primary" style={{ padding: "0.3rem 0.6rem", fontSize: "0.8rem" }} onClick={() => setSelectedKycReview(item)}>
-                            Review Submission
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {/* Review Modal */}
-            {selectedKycReview && (
-              <div className="glass-card" style={{ marginTop: "1.5rem", border: "1px solid var(--accent)" }}>
-                <h3>Reviewing KYC for {selectedKycReview.name}</h3>
-                <p>PAN: <strong>{selectedKycReview.pan_number_masked}</strong> | Aadhaar: <strong>{selectedKycReview.aadhaar_number_masked}</strong></p>
-                
-                <div className="form-group mb-4">
-                  <label className="form-label">Rejection Reason (Mandatory if rejecting)</label>
-                  <input type="text" className="form-input" placeholder="e.g. Invalid document upload" value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} />
-                </div>
-
-                <div className="btn-group">
-                  <button className="btn btn-success" onClick={() => handleReviewKyc("VERIFIED")}>Approve & Verify KYC</button>
-                  <button className="btn btn-danger" onClick={() => handleReviewKyc("REJECTED")}>Reject KYC</button>
-                  <button className="btn btn-secondary" onClick={() => setSelectedKycReview(null)}>Cancel</button>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -614,25 +322,25 @@ function ProfilePage() {
           <div className="glass-card">
             <h2 className="mb-4">Notification Channel Preferences</h2>
             <div className="alert alert-accent mb-6">
-              🔒 <strong>Security Alert Policy:</strong> Critical security notices (password resets, device logouts, KYC updates) are mandatory and will always be delivered.
+              🔒 Security and transaction notices stay in your inbox. SMS needs a verified phone and a connected delivery service; delivery status appears with each notice.
             </div>
             <form onSubmit={handleUpdateNotifPrefs}>
               <div className="form-group mb-4">
                 <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                  <input type="checkbox" checked={!!notifPrefs.in_app_enabled} onChange={(e) => setNotifPrefs({ ...notifPrefs, in_app_enabled: e.target.checked ? 1 : 0 })} />
+                  <input type="checkbox" checked disabled />
                   In-App Notifications Enabled
                 </label>
               </div>
               <div className="form-group mb-4">
                 <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                  <input type="checkbox" checked={!!notifPrefs.email_enabled} onChange={(e) => setNotifPrefs({ ...notifPrefs, email_enabled: e.target.checked ? 1 : 0 })} />
-                  Email Notifications Enabled
+                  <input type="checkbox" checked={false} disabled />
+                  Email notifications (not connected)
                 </label>
               </div>
               <div className="form-group mb-4">
                 <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                   <input type="checkbox" checked={!!notifPrefs.sms_enabled} onChange={(e) => setNotifPrefs({ ...notifPrefs, sms_enabled: e.target.checked ? 1 : 0 })} />
-                  SMS Alerts Enabled
+                  {t("Routine SMS reminders")}
                 </label>
               </div>
               <button type="submit" className="btn btn-primary">Save Channel Preferences</button>
@@ -646,6 +354,7 @@ function ProfilePage() {
             <h2 className="mb-4">Security & Device Sessions</h2>
 
             <div className="mb-6">
+              <button className="btn btn-secondary mb-4" onClick={() => navigate('/security')}>Phone verification & account security</button>
               <button className="btn btn-secondary mb-4" onClick={() => navigate("/forgot-password")}>Change Account Password</button>
             </div>
 

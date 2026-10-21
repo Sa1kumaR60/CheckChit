@@ -15,18 +15,32 @@ import WalletPage from "./pages/WalletPage";
 import MonthlyReport from "./pages/MonthlyReport";
 import ProfilePage from "./pages/ProfilePage";
 import KycCallbackPage from "./pages/KycCallbackPage";
-
-import AppStatus from "./components/AppStatus";
+import KycSimulatorPage from "./pages/KycSimulatorPage";
+import { LanguageProvider } from './i18n';
+import CommunicationBar from './components/CommunicationBar';
+import ActionConfirmation from './components/ActionConfirmation';
+import NotificationsPage from './pages/NotificationsPage';
+import ChatsPage from './pages/ChatsPage';
+import SupportPage from './pages/SupportPage';
+import SecurityPage from './pages/SecurityPage';
+import './components/Communications.css';
 
 function App() {
   return (
     <BrowserRouter>
-      <AppStatus />
+      <LanguageProvider>
+      <CommunicationBar />
+      <ActionConfirmation />
       <Routes>
+        <Route path="/support" element={<SupportPage />} />
+        <Route path="/notifications" element={<ProtectedRoute><NotificationsPage /></ProtectedRoute>} />
+        <Route path="/chats" element={<ProtectedRoute><ChatsPage /></ProtectedRoute>} />
+        <Route path="/security" element={<ProtectedRoute><SecurityPage /></ProtectedRoute>} />
         <Route path="/" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPasswordLink />} />
+        <Route path="/kyc/simulator" element={<ProtectedRoute><KycSimulatorPage /></ProtectedRoute>} />
         <Route
           path="/kyc/callback"
           element={
@@ -108,6 +122,7 @@ function App() {
           }
         />
       </Routes>
+      </LanguageProvider>
     </BrowserRouter>
   );
 }

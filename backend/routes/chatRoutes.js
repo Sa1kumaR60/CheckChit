@@ -1,0 +1,16 @@
+const router = require('express').Router();
+const { authMiddleware } = require('../middleware/authMiddleware');
+const chat = require('../controllers/chatController');
+router.use(authMiddleware);
+router.get('/', chat.rooms);
+router.get('/:chitId', chat.history);
+router.post('/:chitId/preview', chat.preview);
+router.post('/:chitId/messages', chat.post);
+router.patch('/:chitId/messages/:messageId', chat.edit);
+router.delete('/:chitId/messages/:messageId', chat.edit);
+router.put('/:chitId/messages/:messageId/pin', chat.pin);
+router.post('/:chitId/messages/:messageId/acknowledge', chat.acknowledge);
+router.get('/:chitId/messages/:messageId/acknowledgements', chat.acknowledgements);
+router.put('/:chitId/state', chat.state);
+router.put('/:chitId/members/:memberId/restriction', chat.restrict);
+module.exports = router;

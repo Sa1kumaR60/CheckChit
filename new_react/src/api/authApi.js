@@ -1,11 +1,14 @@
 import apiClient from "./client";
+import { confirmSensitiveAction } from '../utils/actionConfirmation';
 
 export const registerUser = (data) => {
   return apiClient.post("/auth/register", data);
 };
 
 export const loginUser = (data) => {
-  return apiClient.post("/auth/login", data);
+  let deviceId=localStorage.getItem('chit_device');
+  if(!deviceId){deviceId=crypto.randomUUID();localStorage.setItem('chit_device',deviceId);}
+  return apiClient.post("/auth/login", { ...data,deviceId });
 };
 
 export const submitKyc = async (data) => {
@@ -29,6 +32,6 @@ export const resetPassword = async (payload) => {
 };
 
 export const adminResetMemberPassword = async (memberId) => {
-  const response = await apiClient.post("/auth/admin/reset-member-password", { memberId });
+  const response = await apiClient.post("/auth/admin/reset-member-password", { memberId },{headers:{'X-Action-Confirmation':await confirmSensitiveAction()}});
   return response.data;
 };

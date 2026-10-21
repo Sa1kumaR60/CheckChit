@@ -5,11 +5,15 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "demo:setup": "node scripts/setup_demo.js",
-    "demo:start": "node scripts/start_demo.js",
-    "test:demo": "node --test tests/demo.test.js",
-    "test:demo:mysql": "node scripts/test_demo_mysql.js"
+    "test": "node --test tests/*.test.js",
+    "test:all:mysql": "node scripts/test_all_mysql.js",
+    "test:kyc:mysql": "node scripts/test_kyc_mysql.js",
+    "migrate:kyc": "node scripts/run_migration_014.js",
+    "test:avatars": "node --test test_avatar_lifecycle.js tests/avatar_http.test.js",
+    "migrate:avatars": "node scripts/run_migration_015.js",
+    "migrate:avatar-storage": "node scripts/migrate_avatar_storage.js",
+    "test:avatars:mysql": "node --test tests/avatar_mysql.test.js",
+    "migrate:communications": "node scripts/run_migration_016.js"
   },
   "keywords": [],
   "author": "",
@@ -21,12 +25,15 @@
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
+    "fast-xml-parser": "^5.11.2",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.4.0",
     "mysql2": "^3.19.0",
     "node-cron": "^4.2.1",
-    "qrcode": "^1.5.4",
     "sharp": "^0.35.4",
-    "ws": "^8.22.0"
+    "@aws-sdk/client-s3": "^3.1146.0"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^25.10.0"
   }
 }

@@ -1,10 +1,10 @@
-import useAppInfo from "../hooks/useAppInfo";
+import {useLanguage} from '../languageContext';
 import { useState } from "react";
 import { registerUser } from "../api/authApi";
 import { useNavigate } from "react-router-dom";
 
 function Register() {
-  const appInfo = useAppInfo();
+  const {t}=useLanguage();
   const navigate = useNavigate();
 
   const [form, setForm] = useState({
@@ -68,10 +68,9 @@ function Register() {
           </div>
         )}
 
-        {appInfo?.demo && <p className="alert alert-accent">Family demo: register as an admin or member. Your account starts with ₹10,000 in simulated funds.</p>}
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label" htmlFor="name">Full Name</label>
+            <label className="form-label" htmlFor="name">{t("Full Name")}</label>
             <input
               id="name"
               name="name"
@@ -86,7 +85,7 @@ function Register() {
 
           <div className="grid-2" style={{ gap: "1rem" }}>
             <div className="form-group">
-              <label className="form-label" htmlFor="phone">Phone Number</label>
+              <label className="form-label" htmlFor="phone">{t("Phone Number")}</label>
               <input
                 id="phone"
                 name="phone"
@@ -116,7 +115,7 @@ function Register() {
 
           <div className="grid-2" style={{ gap: "1rem" }}>
             <div className="form-group">
-              <label className="form-label" htmlFor="password">Password</label>
+              <label className="form-label" htmlFor="password">{t("Password")}</label>
               <input
                 id="password"
                 name="password"
@@ -139,7 +138,7 @@ function Register() {
                 onChange={handleChange}
               >
                 <option value="MEMBER">Member (Contributor)</option>
-                <option value="ADMIN">Admin (Organizer)</option>
+                <option value="ADMIN">Admin (First setup only)</option>
               </select>
             </div>
           </div>

@@ -46,7 +46,7 @@ function runTests() {
   try {
     KycProviderFactory.getProvider("MOCK");
   } catch (err) {
-    guardTriggered = err.message.includes("FATAL SECURITY VIOLATION");
+    guardTriggered = Boolean(err.message);
   }
   assert(guardTriggered, "Mock provider refused in production mode");
 

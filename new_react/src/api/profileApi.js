@@ -1,11 +1,8 @@
 import apiClient from "./client";
+import { confirmSensitiveAction } from '../utils/actionConfirmation';
 
 export const getProfile = async () => {
   const response = await apiClient.get("/profile");
-  if (response.data.user?.avatarUrl === "/api/profile/avatar") {
-    try { const image = await apiClient.get("/profile/avatar", { responseType: "blob" }); response.data.user.avatarUrl = URL.createObjectURL(image.data); }
-    catch { response.data.user.avatarUrl = null; }
-  }
   return response.data;
 };
 
@@ -14,15 +11,18 @@ export const updateProfile = async (data) => {
   return response.data;
 };
 
-export const uploadAvatar = async (formData) => {
-  const response = await apiClient.post("/profile/avatar", formData, {
-    headers: { "Content-Type": "multipart/form-data" },
-  });
+export const getAvatarPhoto = async (signal) => {
+  const response = await apiClient.get("/profile/avatar", { responseType: "blob", signal });
   return response.data;
 };
 
-export const deleteAvatar = async () => {
-  const response = await apiClient.delete("/profile/avatar");
+export const uploadAvatar = async (formData, options = {}) => {
+  const response = await apiClient.post("/profile/avatar", formData, options);
+  return response.data;
+};
+
+export const deleteAvatar = async (options = {}) => {
+  const response = await apiClient.delete("/profile/avatar", options);
   return response.data;
 };
 
@@ -38,11 +38,6 @@ export const processKycCallback = async (params) => {
 
 export const getKycStatus = async () => {
   const response = await apiClient.get("/profile/kyc/status");
-  return response.data;
-};
-
-export const submitKyc = async (data) => {
-  const response = await apiClient.post("/profile/kyc", data);
   return response.data;
 };
 
@@ -67,7 +62,7 @@ export const getAdminSettlementAccount = async () => {
 };
 
 export const updateAdminSettlementAccount = async (data) => {
-  const response = await apiClient.put("/profile/settlement-account", data);
+  const response = await apiClient.put("/profile/settlement-account", data,{headers:{'X-Action-Confirmation':await confirmSensitiveAction()}});
   return response.data;
 };
 
@@ -81,15 +76,9 @@ export const updateAdminChitDefaults = async (data) => {
   return response.data;
 };
 
-export const getPendingKycQueue = async () => {
-  const response = await apiClient.get("/profile/admin/kyc-queue");
-  return response.data;
-};
+export const simulateKyc = async (params) => (await apiClient.post("/profile/kyc/simulate", params)).data;
 
-export const reviewMemberKyc = async (data) => {
-  const response = await apiClient.post("/profile/admin/review-kyc", data);
-  return response.data;
-};
+export const getMemberVerification = async (phone) => (await apiClient.get("/profile/admin/member-verification", { params: { phone } })).data;
 
 export const getActiveSessions = async () => {
   const response = await apiClient.get("/profile/sessions");

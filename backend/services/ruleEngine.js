@@ -35,10 +35,46 @@ function calculateFixedChitSchedule(chitValue, durationMonths, totalMembers, adm
 /**
  * Calculates Auction Chit Installments & Dividends dynamically after a live auction
  */
-function calculateAuctionInstallmentResult({chitValue,durationMonths,totalMembers,winningDiscount,commissionRate=.05}) {
-  const result = require('./monthlyRules').allocation({chit_value:chitValue,admin_commission_rate:commissionRate},winningDiscount,Array.from({length:Math.max(0,Number(totalMembers)-1)},(_,i)=>i));
-  const installment=Number((Number(chitValue)/Number(durationMonths)).toFixed(2));
-  return {baseMonthlyInstallment:installment,winningDiscount:Number(winningDiscount),winnerPayout:result.prize,totalCommissionCollected:result.commission,dividendPool:Number(winningDiscount)-result.commission,dividendPerNonWinner:result.distributions[0]?.amount||0,nonWinnerPayableAmount:installment,winnerPayableAmount:installment};
+function calculateAuctionInstallmentResult({
+  chitValue,
+  durationMonths,
+  totalMembers,
+  winningDiscount,
+  commissionRate = 0.05,
+  commissionTiming = 'MONTHLY',
+}) {
+  const baseMonthlyInstallment = Number(chitValue) / Number(durationMonths);
+  const totalCommission = Number(chitValue) * Number(commissionRate);
+  const monthlyCommission = totalCommission / Number(durationMonths);
+
+  let winnerPayout = Number(chitValue) - Number(winningDiscount);
+  if (commissionTiming === 'ON_PAYOUT') {
+    winnerPayout -= totalCommission;
+  }
+
+  // Calculate dividend pool to distribute among non-winners
+  let dividendPool = Number(winningDiscount);
+  if (commissionTiming === 'MONTHLY') {
+    dividendPool -= monthlyCommission;
+  }
+
+  const nonWinnersCount = Math.max(1, Number(totalMembers) - 1);
+  const dividendPerNonWinner = Math.max(0, dividendPool / nonWinnersCount);
+  const nonWinnerPayableAmount = Math.max(0, baseMonthlyInstallment - dividendPerNonWinner);
+  const winnerPayableAmount = baseMonthlyInstallment;
+
+  return {
+    baseMonthlyInstallment: Number(baseMonthlyInstallment.toFixed(2)),
+    winningDiscount: Number(winningDiscount),
+    winnerPayout: Number(winnerPayout.toFixed(2)),
+    totalCommissionCollected: commissionTiming === 'MONTHLY' 
+      ? Number(monthlyCommission.toFixed(2)) 
+      : Number(totalCommission.toFixed(2)),
+    dividendPool: Number(dividendPool.toFixed(2)),
+    dividendPerNonWinner: Number(dividendPerNonWinner.toFixed(2)),
+    nonWinnerPayableAmount: Number(nonWinnerPayableAmount.toFixed(2)),
+    winnerPayableAmount: Number(winnerPayableAmount.toFixed(2)),
+  };
 }
 
 /**
@@ -95,7 +131,7 @@ function generateFinancialSimulation({ type, chitValue, durationMonths, totalMem
   const duration = Number(durationMonths);
   const members = Number(totalMembers);
   const baseInstallment = chitVal / duration;
-  const monthlyCommission = chitVal * Number(commissionRate);
+  const monthlyCommission = (chitVal * Number(commissionRate)) / duration;
 
   const monthProjections = [];
 
@@ -114,10 +150,10 @@ function generateFinancialSimulation({ type, chitValue, durationMonths, totalMem
       });
     } else {
       // AUCTION CHIT projection based on rules or defaults
-      const winnerPays = baseInstallment;
-      const nonWinnerPays = baseInstallment;
-      const minDiscount = chitVal * Number(commissionRate);
-      const maxDiscount = minDiscount;
+      const winnerPays = customRule.winner_pays_amount ? Number(customRule.winner_pays_amount) : baseInstallment;
+      const nonWinnerPays = customRule.non_winner_pays_amount ? Number(customRule.non_winner_pays_amount) : baseInstallment * 0.9;
+      const minDiscount = customRule.min_discount ? Number(customRule.min_discount) : chitVal * 0.05;
+      const maxDiscount = customRule.max_discount ? Number(customRule.max_discount) : chitVal * 0.30;
 
       const estimatedDiscount = (minDiscount + maxDiscount) / 2;
       const estimatedDividendPerMember = Math.max(0, (estimatedDiscount - monthlyCommission) / (members - 1));

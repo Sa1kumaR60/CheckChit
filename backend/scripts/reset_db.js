@@ -10,7 +10,7 @@ async function resetDatabase() {
   const connection = await mysql.createConnection({
     host: process.env.DB_HOST || "localhost",
     user: process.env.DB_USER || "root",
-    password: process.env.DB_PASSWORD || "REMOVED_EXPOSED_SECRET",
+    password: process.env.DB_PASSWORD,
     multipleStatements: true,
   });
 

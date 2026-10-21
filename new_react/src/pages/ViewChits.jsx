@@ -1,8 +1,10 @@
+import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getChits } from "../api/chitApi";
 
 function ViewChits() {
+  const {t}=useLanguage();
   const [chits, setChits] = useState([]);
   const [errorMessage, setErrorMessage] = useState("");
   const navigate = useNavigate();
@@ -33,7 +35,7 @@ function ViewChits() {
         <div className="nav-brand">🪙 Smart Chit Fund</div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate("/member")}>
-            Dashboard
+            {t("Dashboard")}
           </button>
         </div>
       </nav>

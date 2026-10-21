@@ -9,7 +9,7 @@ const dbPromise = db.promise();
 
 // Helper to calculate SHA-256 hash of tokens/OTPs
 function hashToken(rawCredential) {
-  return crypto.createHash("sha256").update(String(rawCredential).trim()).digest("hex");
+  return crypto.createHmac("sha256",process.env.JWT_SECRET).update(String(rawCredential).trim()).digest("hex");
 }
 
 // Password strength validator (Min 8 chars, at least 1 letter and 1 number)
@@ -31,7 +31,7 @@ exports.register = async (req, res) => {
     const [[adminCountRow]] = await dbPromise.query(
       "SELECT COUNT(*) AS admin_count FROM users WHERE role = 'ADMIN'"
     );
-    const allowPublicAdminRegistration = process.env.ALLOW_PUBLIC_ADMIN_REGISTRATION === "true" || process.env.DEMO_MODE === "true";
+    const allowPublicAdminRegistration = process.env.ALLOW_PUBLIC_ADMIN_REGISTRATION === "true";
     const normalizedRole =
       requestedRole === "ADMIN" &&
       (allowPublicAdminRegistration || Number(adminCountRow.admin_count) === 0)
@@ -66,13 +66,10 @@ exports.register = async (req, res) => {
       const userId = result.insertId;
 
       await connection.query(
-        "INSERT INTO wallets (user_id, balance) VALUES (?, ?)",
-        [userId, process.env.DEMO_MODE === "true" ? 10000 : 0]
+        "INSERT INTO wallets (user_id, balance) VALUES (?, 0.00)",
+        [userId]
       );
 
-      if (process.env.DEMO_MODE === "true") {
-        await connection.query("INSERT INTO transactions (wallet_id, amount, type, reference_type, description) SELECT wallet_id, 10000, 'DEPOSIT', 'SYSTEM', 'Simulated welcome funds — no real money' FROM wallets WHERE user_id = ?", [userId]);
-      }
       await connection.commit();
       res.json({
         message: "User registered successfully",
@@ -94,23 +91,16 @@ exports.register = async (req, res) => {
   }
 };
 
-exports.login = async (req, res) => {
-  const { phone, password } = req.body;
-  if (typeof phone !== 'string' || typeof password !== 'string' || password.length > 200) return res.status(400).json({ message: 'Enter your phone number and password.' });
-  try {
-    const [[user]] = await dbPromise.query('SELECT * FROM users WHERE phone = ?', [phone.trim()]);
-    if (!user || user.account_status !== 'ACTIVE' || !await bcrypt.compare(password, user.password_hash)) return res.status(401).json({ message: 'Invalid phone or password.' });
-    const token = jwt.sign({ id: user.user_id, role: user.role, token_version: Number(user.token_version), jti: crypto.randomUUID() }, process.env.JWT_SECRET, { expiresIn: '1d' });
-    await dbPromise.query('INSERT INTO user_sessions (user_id, session_token_hash, device_info, ip_address, token_version) VALUES (?, ?, ?, ?, ?)', [user.user_id, hashToken(token), String(req.headers['user-agent'] || 'Browser').slice(0,255), String(req.ip || '').slice(0,45), user.token_version]);
-    return res.json({ message: 'Login successful', token, role: user.role, user_id: user.user_id, name: user.name });
-  } catch { return res.status(500).json({ message: 'Unable to sign in. Please try again.' }); }
-};
+exports.login = require('./securityController').login;
 
 /**
  * 1. Request Password Reset (Supports Email & Phone)
  */
 exports.requestPasswordReset = async (req, res) => {
   const { identifier } = req.body;
+  if (!notificationService.canDeliverRecovery(String(identifier || '').includes('@') ? 'EMAIL' : 'PHONE')) {
+    return res.status(503).json({ message: 'Account recovery delivery is not configured yet. Please contact support.' });
+  }
   const clientIp = req.ip || req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || '127.0.0.1';
 
   const genericResponse = {
@@ -127,24 +117,15 @@ exports.requestPasswordReset = async (req, res) => {
 
     // Lookup user
     const [[user]] = await dbPromise.query(
-      "SELECT user_id, name, phone, email, role FROM users WHERE phone = ? OR email = ?",
+      "SELECT user_id, name, phone, email, is_phone_verified, is_email_verified FROM users WHERE phone = ? OR email = ?",
       [cleanId, cleanId]
     );
 
-    if (!user) {
-      if (process.env.NODE_ENV !== 'production') {
-        console.log(`\n⚠️ [DEV NOTICE] Password reset requested for '${cleanId}', but NO matching user was found in database.`);
-        console.log(`   Hint: Registered test accounts in DB are:`);
-        console.log(`   - Phone: 9876543210 (Rahul Sharma)`);
-        console.log(`   - Phone: 9876543211 (Priya Verma)`);
-        console.log(`   - Phone: 9999999999 (Super Admin)`);
-        console.log(`   - Email: rahul@gmail.com, priya@gmail.com, admin@chitfund.com\n`);
-      }
+    if (!user || (isEmail ? !user.is_email_verified : !user.is_phone_verified)) {
       // Return generic response to prevent account enumeration
       return res.status(200).json(genericResponse);
     }
 
-    if (process.env.DEMO_MODE === 'true' && user.role === 'ADMIN') return res.status(403).json({ message: 'Use your private organizer login record for this demo.' });
     const expiryMinutes = parseInt(process.env.RESET_EXPIRY_MINUTES, 10) || 15;
     const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
 
@@ -168,7 +149,7 @@ exports.requestPasswordReset = async (req, res) => {
         [user.user_id, hashedToken, expiresAt, clientIp]
       );
 
-      const frontendUrl = process.env.DEMO_MODE === "true" ? "" : process.env.FRONTEND_URL || "http://localhost:5173";
+      const frontendUrl = process.env.FRONTEND_URL || "http://localhost:5173";
       const resetUrl = `${frontendUrl}/reset-password?token=${rawToken}`;
 
       await notificationService.sendPasswordResetLink({
@@ -205,16 +186,7 @@ exports.requestPasswordReset = async (req, res) => {
       details: { channel: isEmail ? "EMAIL" : "PHONE", ip: clientIp },
     });
 
-    const responsePayload = { ...genericResponse };
-    if (process.env.NODE_ENV !== 'production' && process.env.DEMO_MODE !== 'true') {
-      if (isEmail && rawToken) {
-        responsePayload.dev_link = `${process.env.FRONTEND_URL || "http://localhost:5173"}/reset-password?token=${rawToken}`;
-      } else if (!isEmail && rawOtp) {
-        responsePayload.dev_otp = rawOtp;
-      }
-    }
-
-    return res.status(200).json(responsePayload);
+    return res.status(200).json(genericResponse);
   } catch (error) {
     console.error("Password Reset Request Error:", error);
     return res.status(500).json({ message: "An error occurred while processing your request." });
@@ -224,99 +196,27 @@ exports.requestPasswordReset = async (req, res) => {
 /**
  * 2. Verify Phone OTP
  */
-exports.verifyResetOtp = async (req, res) => {
-  const { phone, otp } = req.body;
-
-  if (!phone || !otp) {
-    return res.status(400).json({ message: "Phone number and OTP code are required." });
-  }
-
+exports.verifyResetOtp = async (req,res) => {
+  const phone=typeof req.body.phone==='string'?req.body.phone.trim():'';
+  const otp=typeof req.body.otp==='string'?req.body.otp:'';
+  if(!phone || !/^\d{6}$/.test(otp))return res.status(400).json({message:'Invalid OTP code or request.'});
   try {
-    const cleanPhone = String(phone).trim();
-    const [[user]] = await dbPromise.query("SELECT user_id FROM users WHERE phone = ?", [cleanPhone]);
-
-    if (!user) {
-      return res.status(400).json({ message: "Invalid OTP code or request." });
-    }
-
-    const hashedOtp = hashToken(otp);
-
-    // Fetch active reset token record for phone
-    const [[resetRecord]] = await dbPromise.query(
-      `SELECT * FROM password_reset_tokens 
-       WHERE user_id = ? AND channel = 'PHONE' AND used_at IS NULL 
-       ORDER BY created_at DESC LIMIT 1`,
-      [user.user_id]
-    );
-
-    if (!resetRecord) {
-      return res.status(400).json({ message: "No active password reset request found." });
-    }
-
-    // Check expiration
-    if (new Date(resetRecord.expires_at) < new Date()) {
-      await recordAuditLog(dbPromise, {
-        userId: user.user_id,
-        actionType: "PASSWORD_RESET_TOKEN_EXPIRED",
-        referenceType: "USER",
-        referenceId: user.user_id,
-      });
-      return res.status(400).json({ message: "OTP code has expired. Please request a new code." });
-    }
-
-    // Check maximum failed attempts
-    if (resetRecord.attempt_count >= resetRecord.max_attempts) {
-      await recordAuditLog(dbPromise, {
-        userId: user.user_id,
-        actionType: "PASSWORD_RESET_TOKEN_INVALIDATED",
-        referenceType: "USER",
-        referenceId: user.user_id,
-        details: { reason: "Max attempt limit exceeded" },
-      });
-      return res.status(400).json({ message: "Maximum verification attempts exceeded. Please request a new OTP." });
-    }
-
-    // Compare Hash
-    if (resetRecord.token_hash !== hashedOtp) {
-      await dbPromise.query(
-        "UPDATE password_reset_tokens SET attempt_count = attempt_count + 1 WHERE reset_id = ?",
-        [resetRecord.reset_id]
-      );
-      await recordAuditLog(dbPromise, {
-        userId: user.user_id,
-        actionType: "OTP_VERIFICATION_FAILED",
-        referenceType: "USER",
-        referenceId: user.user_id,
-        details: { attemptsLeft: resetRecord.max_attempts - (resetRecord.attempt_count + 1) },
-      });
-      return res.status(400).json({
-        message: "Incorrect OTP code.",
-        attemptsRemaining: resetRecord.max_attempts - (resetRecord.attempt_count + 1),
-      });
-    }
-
-    // OTP Verified! Generate short-lived reset authorization token (15 mins)
-    const resetAuthToken = jwt.sign(
-      { userId: user.user_id, resetId: resetRecord.reset_id, purpose: "PASSWORD_RESET" },
-      process.env.JWT_SECRET,
-      { expiresIn: "15m" }
-    );
-
-    await recordAuditLog(dbPromise, {
-      userId: user.user_id,
-      actionType: "OTP_VERIFICATION_SUCCESSFUL",
-      referenceType: "USER",
-      referenceId: user.user_id,
+    const result=await require('../services/communicationPolicy').transact(async c=>{
+      const [[user]]=await c.query('SELECT user_id,is_phone_verified,account_status FROM users WHERE phone=? FOR UPDATE',[phone]);
+      if(!user?.is_phone_verified || user.account_status!=='ACTIVE')return {invalid:true};
+      const [[record]]=await c.query("SELECT * FROM password_reset_tokens WHERE user_id=? AND channel='PHONE' AND used_at IS NULL ORDER BY reset_id DESC LIMIT 1 FOR UPDATE",[user.user_id]);
+      if(!record || record.verified_at || record.attempt_count>=record.max_attempts || new Date(record.expires_at)<=new Date())return {invalid:true};
+      if(!crypto.timingSafeEqual(Buffer.from(record.token_hash),Buffer.from(hashToken(otp)))){
+        await c.query('UPDATE password_reset_tokens SET attempt_count=attempt_count+1 WHERE reset_id=?',[record.reset_id]);
+        await recordAuditLog(c,{userId:user.user_id,actionType:'OTP_VERIFICATION_FAILED',referenceType:'USER',referenceId:user.user_id});
+        return {invalid:true};
+      }
+      await c.query('UPDATE password_reset_tokens SET verified_at=NOW(),token_hash=? WHERE reset_id=?',[hashToken(crypto.randomBytes(32).toString('hex')),record.reset_id]);
+      await recordAuditLog(c,{userId:user.user_id,actionType:'OTP_VERIFICATION_SUCCESSFUL',referenceType:'USER',referenceId:user.user_id});
+      return {resetAuthToken:jwt.sign({userId:user.user_id,resetId:record.reset_id,purpose:'PASSWORD_RESET'},process.env.JWT_SECRET,{expiresIn:'15m'})};
     });
-
-    return res.status(200).json({
-      message: "OTP verified successfully.",
-      resetAuthToken,
-    });
-  } catch (error) {
-    console.error("Verify OTP Error:", error);
-    return res.status(500).json({ message: "Server error during OTP verification." });
-  }
+    return result.invalid?res.status(400).json({message:'Code invalid, expired or exhausted. Request a new code.'}):res.json({message:'OTP verified successfully.',resetAuthToken:result.resetAuthToken});
+  }catch(error){console.error('OTP verification failed:',error.code || error.message);return res.status(503).json({message:'Verification is temporarily unavailable.'});}
 };
 
 /**
@@ -380,7 +280,7 @@ exports.resetPassword = async (req, res) => {
         [resetId]
       );
 
-      if (!resetRecord) {
+      if (!resetRecord || Number(resetRecord.user_id)!==Number(userId) || resetRecord.channel!=='PHONE' || !resetRecord.verified_at || new Date(resetRecord.expires_at)<=new Date()) {
         await connection.rollback();
         return res.status(400).json({ message: "Reset token already used." });
       }
@@ -391,7 +291,7 @@ exports.resetPassword = async (req, res) => {
 
     // Fetch user
     const [[user]] = await connection.query("SELECT * FROM users WHERE user_id = ?", [userId]);
-    if (!user) {
+    if (!user || user.account_status!=='ACTIVE') {
       await connection.rollback();
       return res.status(404).json({ message: "User account not found." });
     }
@@ -412,22 +312,21 @@ exports.resetPassword = async (req, res) => {
       [newHashedPassword, userId]
     );
 
-    await connection.commit();
-
-    // Trigger security alert notification
+    // Store the security alert before committing the password change.
     await notificationService.sendPasswordChangeSecurityAlert({
+      connection,
       userId: user.user_id,
       name: user.name,
       phone: user.phone,
       email: user.email,
     });
-
-    await recordAuditLog(dbPromise, {
+    await recordAuditLog(connection, {
       userId: user.user_id,
       actionType: "PASSWORD_RESET_SUCCESSFUL",
       referenceType: "USER",
       referenceId: user.user_id,
     });
+    await connection.commit();
 
     return res.status(200).json({
       message: "Password reset successful! You can now log in with your new password.",
@@ -455,11 +354,13 @@ exports.adminInitiatedReset = async (req, res) => {
   if (!memberId) {
     return res.status(400).json({ message: "Member ID is required." });
   }
+  if (!notificationService.canDeliverRecovery('PHONE')) return res.status(503).json({message:'Account recovery delivery is not configured yet. Please contact support.'});
 
   try {
     const [[member]] = await dbPromise.query(
-      "SELECT user_id, name, phone, email FROM users WHERE user_id = ?",
-      [memberId]
+      `SELECT u.user_id,u.name,u.phone,u.email FROM users u WHERE u.user_id=? AND u.is_phone_verified=1 AND EXISTS
+        (SELECT 1 FROM chit_members m JOIN chits c USING(chit_id) WHERE m.member_id=u.user_id AND c.admin_id=?)`,
+      [memberId,adminId]
     );
 
     if (!member) {
@@ -510,42 +411,4 @@ exports.adminInitiatedReset = async (req, res) => {
   }
 };
 
-exports.submitKyc = async (req, res) => {
-  const userId = req.user?.id;
-  const { aadhar_number, pan_number } = req.body;
-
-  if (!userId) {
-    return res.status(401).json({ message: "Unauthorized" });
-  }
-
-  if (!aadhar_number || !pan_number) {
-    return res.status(400).json({ message: "Aadhar and PAN are required for KYC" });
-  }
-
-  const normalizedAadhar = String(aadhar_number).replace(/\s+/g, "");
-  const normalizedPan = String(pan_number).trim().toUpperCase();
-
-  if (!/^\d{12}$/.test(normalizedAadhar)) {
-    return res.status(400).json({ message: "Aadhar number must contain exactly 12 digits" });
-  }
-
-  if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(normalizedPan)) {
-    return res.status(400).json({ message: "PAN number format is invalid" });
-  }
-
-  try {
-    const [result] = await dbPromise.query(
-      "UPDATE users SET verification_status = 'VERIFIED' WHERE user_id = ?",
-      [userId]
-    );
-
-    if (result.affectedRows === 0) {
-      return res.status(404).json({ message: "User not found" });
-    }
-
-    res.json({ message: "KYC verified successfully. You can now join chit groups." });
-  } catch (error) {
-    console.log(error);
-    res.status(500).json({ message: "Database error during KYC update" });
-  }
-};
+exports.submitKyc = (req, res) => res.status(410).json({ message: "Use DigiLocker to verify both Aadhaar and issued PAN. Format-only verification has been retired." });

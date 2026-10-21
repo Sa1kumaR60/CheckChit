@@ -1,6 +1,8 @@
 -- Complete Database Schema for Smart Chit Fund System with Advanced Chit Creation & Rule Engine
 
 CREATE TABLE IF NOT EXISTS users (
+  preferred_language VARCHAR(5) NOT NULL DEFAULT 'en',
+  routine_sms BOOLEAN NOT NULL DEFAULT TRUE,
   user_id INT PRIMARY KEY AUTO_INCREMENT,
   name VARCHAR(120) NOT NULL,
   phone VARCHAR(20) NOT NULL UNIQUE,
@@ -25,7 +27,8 @@ CREATE TABLE IF NOT EXISTS chits (
   group_name VARCHAR(255) NOT NULL DEFAULT 'Unnamed Chit Group',
   admin_id INT NOT NULL,
   type ENUM('FIXED', 'AUCTION') NOT NULL DEFAULT 'FIXED',
-  status ENUM('DRAFT', 'WAITING_CONFIG', 'WAITING_MEMBERS', 'READY_TO_START', 'ACTIVE', 'AUCTION_RUNNING', 'PAYMENT_COLLECTION', 'COMPLETED', 'CLOSED') NOT NULL DEFAULT 'DRAFT',
+  chit_format ENUM('AUCTION', 'CF1', 'CF2') NOT NULL DEFAULT 'CF2',
+  status ENUM('DRAFT', 'WAITING_CONFIG', 'WAITING_MEMBERS', 'READY_TO_START', 'ACTIVE', 'AUCTION_RUNNING', 'PAYMENT_COLLECTION', 'COMPLETED', 'CLOSED', 'PAYOUT_PENDING') NOT NULL DEFAULT 'DRAFT',
   chit_value DECIMAL(12, 2) NOT NULL,
   start_date DATE NOT NULL,
   end_date DATE NOT NULL,
@@ -36,8 +39,13 @@ CREATE TABLE IF NOT EXISTS chits (
   minimum_members_required INT NOT NULL DEFAULT 1,
   minimum_collection_required DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   monthly_installment DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
+  post_availing_installment DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   late_fee_rate DECIMAL(5, 4) NOT NULL DEFAULT 0.0200,
   admin_commission_rate DECIMAL(5, 4) NOT NULL DEFAULT 0.0500,
+  admin_commission_amount DECIMAL(12, 2) NULL,
+  commission_model ENUM('LEGACY', 'MONTHLY_DEDUCTED', 'CF2_RESERVE') NOT NULL DEFAULT 'LEGACY',
+  admin_commission_type ENUM('AMOUNT', 'PERCENTAGE') NOT NULL DEFAULT 'AMOUNT',
+  admin_commission_value DECIMAL(20, 8) NULL,
   reserve_rate DECIMAL(5, 4) NOT NULL DEFAULT 0.0200,
   description TEXT,
   auction_method ENUM('HIGHEST_DISCOUNT', 'LOWEST_BID', 'MANUAL_WINNER', 'HYBRID') NULL,
@@ -57,6 +65,7 @@ CREATE TABLE IF NOT EXISTS chit_monthly_rules (
   rule_id INT PRIMARY KEY AUTO_INCREMENT,
   chit_id INT NOT NULL,
   month_number INT NOT NULL,
+  payout_amount DECIMAL(12, 2) NULL,
   fixed_installment_amount DECIMAL(12, 2) NULL,
   winner_pays_amount DECIMAL(12, 2) NULL,
   non_winner_pays_amount DECIMAL(12, 2) NULL,
@@ -86,13 +95,15 @@ CREATE TABLE IF NOT EXISTS chit_member_slots (
 );
 
 CREATE TABLE IF NOT EXISTS chit_invitations (
+  expires_at DATETIME NULL,
+  resolved_at DATETIME NULL,
   invitation_id INT PRIMARY KEY AUTO_INCREMENT,
   chit_id INT NOT NULL,
   user_id INT NULL,
   invitee_phone VARCHAR(20) NULL,
   invitee_email VARCHAR(190) NULL,
   invitation_token VARCHAR(64) NULL UNIQUE,
-  status ENUM('PENDING', 'ACCEPTED', 'REJECTED') NOT NULL DEFAULT 'PENDING',
+  status ENUM('PENDING', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED') NOT NULL DEFAULT 'PENDING',
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_chit_invitations_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id) ON DELETE CASCADE,
   CONSTRAINT fk_chit_invitations_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE SET NULL
@@ -180,6 +191,36 @@ CREATE TABLE IF NOT EXISTS monthly_pools (
   CONSTRAINT fk_monthly_pools_approver FOREIGN KEY (approved_by) REFERENCES users(user_id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS fixed_chit_payouts (
+  payout_id INT PRIMARY KEY AUTO_INCREMENT,
+  chit_id INT NOT NULL,
+  installment_number INT NOT NULL,
+  member_id INT NOT NULL,
+  pool_id INT NOT NULL,
+  amount DECIMAL(12, 2) NOT NULL,
+  released_by INT NOT NULL,
+  released_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_fixed_payout_month (chit_id, installment_number),
+  UNIQUE KEY uq_fixed_payout_member (chit_id, member_id),
+  CONSTRAINT fk_fixed_payout_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id),
+  CONSTRAINT fk_fixed_payout_member FOREIGN KEY (member_id) REFERENCES users(user_id),
+  CONSTRAINT fk_fixed_payout_pool FOREIGN KEY (pool_id) REFERENCES monthly_pools(pool_id),
+  CONSTRAINT fk_fixed_payout_admin FOREIGN KEY (released_by) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS fixed_chit_commissions (
+  commission_id INT PRIMARY KEY AUTO_INCREMENT,
+  chit_id INT NOT NULL,
+  pool_id INT NOT NULL,
+  amount DECIMAL(12, 2) NOT NULL,
+  released_by INT NOT NULL,
+  released_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_fixed_pool_commission (chit_id, pool_id),
+  CONSTRAINT fk_fixed_commission_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id),
+  CONSTRAINT fk_fixed_commission_pool FOREIGN KEY (pool_id) REFERENCES monthly_pools(pool_id),
+  CONSTRAINT fk_fixed_commission_admin FOREIGN KEY (released_by) REFERENCES users(user_id)
+);
+
 CREATE TABLE IF NOT EXISTS auctions (
   auction_id INT PRIMARY KEY AUTO_INCREMENT,
   chit_id INT NOT NULL,
@@ -198,7 +239,7 @@ CREATE TABLE IF NOT EXISTS auctions (
   distributed_discount_amount DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
   eligible_dividend_count INT NOT NULL DEFAULT 0,
   manually_approved_partial TINYINT(1) NOT NULL DEFAULT 0,
-  status ENUM('SCHEDULED', 'OPEN', 'RUNNING', 'COMPLETED', 'CANCELLED') NOT NULL DEFAULT 'SCHEDULED',
+  status ENUM('SCHEDULED', 'RUNNING', 'COMPLETED', 'CANCELLED') NOT NULL DEFAULT 'SCHEDULED',
   started_at TIMESTAMP NULL,
   closed_at DATETIME NULL,
   UNIQUE KEY uq_auction_installment (chit_id, installment_number),
@@ -218,13 +259,13 @@ CREATE TABLE IF NOT EXISTS bids (
   distribution_per_member DECIMAL(12, 2) NOT NULL,
   bid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   is_winner TINYINT(1) NOT NULL DEFAULT 0,
-  UNIQUE KEY uq_auction_member (auction_id, member_id),
   CONSTRAINT fk_bids_auction FOREIGN KEY (auction_id) REFERENCES auctions(auction_id) ON DELETE CASCADE,
   CONSTRAINT fk_bids_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id) ON DELETE CASCADE,
   CONSTRAINT fk_bids_member FOREIGN KEY (member_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS wallets (
+  held_balance DECIMAL(12,2) NOT NULL DEFAULT 0.00,
   wallet_id INT PRIMARY KEY AUTO_INCREMENT,
   user_id INT NOT NULL UNIQUE,
   balance DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
@@ -233,10 +274,12 @@ CREATE TABLE IF NOT EXISTS wallets (
 );
 
 CREATE TABLE IF NOT EXISTS transactions (
+  external_key VARCHAR(190) NULL,
+  UNIQUE KEY uq_transaction_external (wallet_id,external_key),
   transaction_id INT PRIMARY KEY AUTO_INCREMENT,
   wallet_id INT NOT NULL,
   amount DECIMAL(12, 2) NOT NULL,
-  type ENUM('DEPOSIT', 'WITHDRAWAL', 'INSTALLMENT_PAYMENT', 'AUCTION_WINNING', 'DIVIDEND', 'LATE_FEE', 'COMMISSION', 'RESERVE', 'REFUND', 'BONUS', 'CASHBACK', 'MANUAL_ADJUSTMENT') NOT NULL,
+  type ENUM('DEPOSIT', 'WITHDRAWAL', 'INSTALLMENT_PAYMENT', 'AUCTION_WINNING', 'DIVIDEND', 'LATE_FEE', 'COMMISSION', 'RESERVE', 'REFUND', 'BONUS', 'CASHBACK', 'MANUAL_ADJUSTMENT', 'FIXED_PAYOUT') NOT NULL,
   reference_id INT NULL,
   reference_type ENUM('PAYMENT', 'AUCTION', 'SYSTEM', 'CHIT') NULL,
   description VARCHAR(255) NULL,
@@ -245,6 +288,16 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 
 CREATE TABLE IF NOT EXISTS notifications (
+  event_key VARCHAR(190) NULL,
+  chit_id INT NULL,
+  actor_id INT NULL,
+  action_url VARCHAR(255) NULL,
+  payload JSON NULL,
+  language VARCHAR(5) NOT NULL DEFAULT 'en',
+  critical BOOLEAN NOT NULL DEFAULT FALSE,
+  read_at DATETIME NULL,
+  UNIQUE KEY uq_notification_event (user_id,event_key),
+  KEY ix_notification_chit_event (chit_id,event_key),
   notification_id INT PRIMARY KEY AUTO_INCREMENT,
   user_id INT NOT NULL,
   type VARCHAR(50) NOT NULL,
@@ -292,6 +345,7 @@ CREATE TABLE IF NOT EXISTS member_reliability_history (
 );
 
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  verified_at DATETIME NULL,
   reset_id INT PRIMARY KEY AUTO_INCREMENT,
   user_id INT NOT NULL,
   channel ENUM('EMAIL', 'PHONE') NOT NULL,
@@ -312,13 +366,18 @@ CREATE TABLE IF NOT EXISTS user_kyc (
   user_id INT NOT NULL UNIQUE,
   pan_number_masked VARCHAR(20) NULL,
   pan_number_hash VARCHAR(64) NULL,
-  aadhaar_number_masked VARCHAR(20) NOT NULL,
-  aadhaar_number_hash VARCHAR(64) NOT NULL,
+  aadhaar_number_masked VARCHAR(20) NULL,
+  aadhaar_number_hash VARCHAR(64) NULL,
   id_document_path VARCHAR(255) NULL,
   verification_provider VARCHAR(50) NOT NULL DEFAULT 'MANUAL',
+  policy_version SMALLINT NOT NULL DEFAULT 0,
+  verification_environment VARCHAR(16) NULL,
+  aadhaar_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  pan_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  verified_legal_name VARCHAR(120) NULL,
   provider_reference_id VARCHAR(100) NULL,
   reason_code VARCHAR(100) NULL,
-  status ENUM('NOT_STARTED', 'IN_PROGRESS', 'VERIFIED', 'REVIEW_REQUIRED', 'REJECTED') NOT NULL DEFAULT 'NOT_STARTED',
+  status VARCHAR(32) NOT NULL DEFAULT 'NOT_STARTED',
   rejection_reason VARCHAR(255) NULL,
   verified_by INT NULL,
   verified_at DATETIME NULL,
@@ -335,10 +394,16 @@ CREATE TABLE IF NOT EXISTS user_kyc (
 CREATE TABLE IF NOT EXISTS kyc_verification_sessions (
   session_id INT PRIMARY KEY AUTO_INCREMENT,
   user_id INT NOT NULL,
-  state_token VARCHAR(64) NOT NULL UNIQUE,
+  state_token VARCHAR(64) NOT NULL UNIQUE COMMENT 'SHA256 of browser state token',
+  verification_environment VARCHAR(16) NULL,
+  callback_url VARCHAR(500) NULL,
+  authorization_code_hash CHAR(64) NULL,
+  mock_scenario VARCHAR(32) NULL,
+  mock_identity VARCHAR(32) NULL,
+  public_result JSON NULL,
   provider VARCHAR(50) NOT NULL,
   code_verifier VARCHAR(128) NULL,
-  status ENUM('INITIATED', 'COMPLETED', 'CANCELLED', 'FAILED', 'EXPIRED') NOT NULL DEFAULT 'INITIATED',
+  status VARCHAR(32) NOT NULL DEFAULT 'INITIATED',
   reason_code VARCHAR(100) NULL,
   error_details VARCHAR(255) NULL,
   expires_at DATETIME NOT NULL,
@@ -352,8 +417,12 @@ CREATE TABLE IF NOT EXISTS user_kyc_history (
   history_id INT PRIMARY KEY AUTO_INCREMENT,
   kyc_id INT NOT NULL,
   user_id INT NOT NULL,
-  action_type ENUM('SUBMITTED', 'VERIFIED', 'REJECTED', 'RESUBMITTED', 'REVIEW_REQUIRED') NOT NULL,
-  status ENUM('NOT_STARTED', 'IN_PROGRESS', 'VERIFIED', 'REVIEW_REQUIRED', 'REJECTED') NOT NULL,
+  action_type VARCHAR(32) NOT NULL,
+  status VARCHAR(32) NOT NULL,
+  previous_status VARCHAR(32) NULL,
+  reason_code VARCHAR(100) NULL,
+  verification_environment VARCHAR(16) NULL,
+  ip_address VARCHAR(45) NULL,
   rejection_reason VARCHAR(255) NULL,
   performed_by INT NOT NULL,
   performed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -439,3 +508,178 @@ CREATE TABLE IF NOT EXISTS user_sessions (
   CONSTRAINT fk_user_sessions_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
 );
 
+
+
+CREATE TABLE IF NOT EXISTS fixed_chit_final_settlements (
+  chit_id INT PRIMARY KEY,
+  amount DECIMAL(12,2) NOT NULL,
+  reviewed_by INT NOT NULL,
+  review_token CHAR(64) NOT NULL,
+  summary JSON NOT NULL,
+  settled_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (chit_id) REFERENCES chits(chit_id),
+  FOREIGN KEY (reviewed_by) REFERENCES users(user_id)
+);
+
+CREATE TABLE IF NOT EXISTS kyc_identity_claims (
+  verification_environment VARCHAR(16) NOT NULL,
+  identity_type VARCHAR(16) NOT NULL,
+  identity_hash CHAR(64) NOT NULL,
+  user_id INT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (verification_environment, identity_type, identity_hash),
+  UNIQUE KEY uq_kyc_claim_user (verification_environment, identity_type, user_id),
+  CONSTRAINT fk_kyc_claim_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE RESTRICT
+);
+
+-- Durable cleanup jobs cover replacement, failed writes and process crashes.
+CREATE TABLE IF NOT EXISTS avatar_cleanup_jobs (
+  avatar_key VARCHAR(255) PRIMARY KEY,
+  attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  not_before DATETIME NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX avatar_cleanup_due (not_before)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS avatar_rate_limits (
+  user_id INT PRIMARY KEY,
+  window_start DATETIME NOT NULL,
+  attempts INT UNSIGNED NOT NULL DEFAULT 0
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS chat_rooms (
+  chit_id INT PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_chat_chit FOREIGN KEY (chit_id) REFERENCES chits(chit_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+  message_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  chit_id INT NOT NULL,
+  sender_id INT NULL,
+  kind ENUM('MESSAGE','ANNOUNCEMENT','SYSTEM') NOT NULL DEFAULT 'MESSAGE',
+  body TEXT NOT NULL,
+  reply_to BIGINT NULL,
+  client_key VARCHAR(80) NULL,
+  event_key VARCHAR(190) NULL UNIQUE,
+  pinned BOOLEAN NOT NULL DEFAULT FALSE,
+  requires_ack BOOLEAN NOT NULL DEFAULT FALSE,
+  edited_at DATETIME NULL,
+  deleted_at DATETIME NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_chat_retry (chit_id, sender_id, client_key),
+  KEY ix_chat_history (chit_id, message_id),
+  CONSTRAINT fk_message_room FOREIGN KEY (chit_id) REFERENCES chat_rooms(chit_id) ON DELETE CASCADE,
+  CONSTRAINT fk_message_sender FOREIGN KEY (sender_id) REFERENCES users(user_id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS chat_message_revisions (
+  revision_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  message_id BIGINT NOT NULL,
+  actor_id INT NOT NULL,
+  previous_body TEXT NOT NULL,
+  action VARCHAR(20) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_revision_message FOREIGN KEY (message_id) REFERENCES chat_messages(message_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS chat_member_state (
+  chit_id INT NOT NULL,
+  user_id INT NOT NULL,
+  last_read_id BIGINT NOT NULL DEFAULT 0,
+  muted BOOLEAN NOT NULL DEFAULT FALSE,
+  restricted_until DATETIME NULL,
+  restriction_reason VARCHAR(500) NULL,
+  PRIMARY KEY (chit_id, user_id),
+  CONSTRAINT fk_chat_state_room FOREIGN KEY (chit_id) REFERENCES chat_rooms(chit_id) ON DELETE CASCADE,
+  CONSTRAINT fk_chat_state_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS chat_acknowledgements (
+  message_id BIGINT NOT NULL,
+  user_id INT NOT NULL,
+  acknowledged_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (message_id, user_id),
+  CONSTRAINT fk_ack_message FOREIGN KEY (message_id) REFERENCES chat_messages(message_id) ON DELETE CASCADE,
+  CONSTRAINT fk_ack_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS notification_deliveries (
+  delivery_id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  notification_id INT NOT NULL,
+  channel VARCHAR(20) NOT NULL DEFAULT 'SMS',
+  status ENUM('QUEUED','PROCESSING','ACCEPTED','DELIVERED','FAILED','UNAVAILABLE','SKIPPED') NOT NULL DEFAULT 'QUEUED',
+  attempts INT NOT NULL DEFAULT 0,
+  next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  lease_until DATETIME NULL,
+  provider_reference VARCHAR(190) NULL,
+  contact_hash CHAR(64) NULL,
+  failure_code VARCHAR(80) NULL,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_delivery_channel (notification_id, channel),
+  KEY ix_delivery_work (status, next_attempt_at),
+  CONSTRAINT fk_delivery_notification FOREIGN KEY (notification_id) REFERENCES notifications(notification_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS communication_limits (
+  bucket_key VARCHAR(190) PRIMARY KEY,
+  window_start BIGINT NOT NULL,
+  hits INT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS login_devices (
+  user_id INT NOT NULL,
+  device_hash CHAR(64) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id, device_hash),
+  CONSTRAINT fk_login_device_user FOREIGN KEY (user_id) REFERENCES users(user_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS wallet_transfer_quotes (
+  quote_id CHAR(36) PRIMARY KEY,
+  user_id INT NOT NULL,
+  destination VARCHAR(190) NOT NULL,
+  recipient_name VARCHAR(190) NOT NULL,
+  amount DECIMAL(12,2) NOT NULL,
+  fee DECIMAL(12,2) NOT NULL,
+  provider_quote VARCHAR(190) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  consumed_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_quote_user FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+CREATE TABLE IF NOT EXISTS wallet_transfers (
+  transfer_id CHAR(36) PRIMARY KEY,
+  user_id INT NOT NULL,
+  quote_id CHAR(36) NOT NULL UNIQUE,
+  destination VARCHAR(190) NOT NULL,
+  recipient_name VARCHAR(190) NOT NULL,
+  amount DECIMAL(12,2) NOT NULL,
+  fee DECIMAL(12,2) NOT NULL,
+  status ENUM('QUEUED','PROCESSING','COMPLETED','FAILED','REVERSED','REVIEW') NOT NULL DEFAULT 'QUEUED',
+  provider_reference VARCHAR(190) NULL UNIQUE,
+  lease_until DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_transfer_user FOREIGN KEY (user_id) REFERENCES users(user_id),
+  CONSTRAINT fk_transfer_quote FOREIGN KEY (quote_id) REFERENCES wallet_transfer_quotes(quote_id)
+);
+CREATE TABLE IF NOT EXISTS payment_provider_events (
+  provider_event_id VARCHAR(190) PRIMARY KEY,
+  processed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS wallet_funding_orders (
+  order_id CHAR(36) PRIMARY KEY,
+  user_id INT NOT NULL,
+  client_key VARCHAR(80) NOT NULL,
+  amount DECIMAL(12,2) NOT NULL,
+  status ENUM('CREATING','PENDING','COMPLETED','FAILED','REVIEW') NOT NULL DEFAULT 'CREATING',
+  provider_reference VARCHAR(190) NULL UNIQUE,
+  checkout_url TEXT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_funding_retry (user_id,client_key),
+  CONSTRAINT fk_funding_user FOREIGN KEY (user_id) REFERENCES users(user_id)
+);
+CREATE TABLE IF NOT EXISTS phone_verifications (
+  user_id INT PRIMARY KEY,
+  phone VARCHAR(20) NOT NULL,
+  code_hash CHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  sent_at DATETIME NULL,
+  CONSTRAINT fk_phone_verification_user FOREIGN KEY (user_id) REFERENCES users(user_id)
+);

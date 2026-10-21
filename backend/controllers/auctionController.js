@@ -18,7 +18,7 @@ const auctionStatusPlaceholders = AUCTION_MEMBER_STATUSES.map(() => "?").join(",
 const toNumber = (value) => Number(value || 0);
 
 const getAdminOwnedChit = async (dbConn, chitId, adminId) => {
-  const [[chit]] = await dbConn.query("SELECT * FROM chits WHERE chit_id = ? FOR UPDATE", [chitId]);
+  const [[chit]] = await dbConn.query("SELECT * FROM chits WHERE chit_id = ?", [chitId]);
 
   if (!chit) {
     return { error: { status: 404, message: "Chit not found" } };
@@ -215,7 +215,6 @@ const startAuction = async (req, res) => {
 };
 
 const placeBid = async (req, res) => {
-  let connection;
   try {
     const memberId = req.user?.id;
     const { auctionId } = req.params;
@@ -235,13 +234,11 @@ const placeBid = async (req, res) => {
 
     const discountPercent = Number(discount_percent);
 
-    if (!Number.isFinite(discountPercent) || discountPercent <= 0) {
+    if (Number.isNaN(discountPercent) || discountPercent <= 0) {
       return res.status(400).json({ message: "Discount percent must be greater than 0" });
     }
 
-    connection = await dbPromise.getConnection();
-    await connection.beginTransaction();
-    const [[auction]] = await connection.query(
+    const [[auction]] = await dbPromise.query(
       `
         SELECT
           a.*,
@@ -258,7 +255,6 @@ const placeBid = async (req, res) => {
         FROM auctions a
         JOIN chits c ON c.chit_id = a.chit_id
         WHERE a.auction_id = ?
-        FOR UPDATE
       `,
       [auctionId]
     );
@@ -271,7 +267,7 @@ const placeBid = async (req, res) => {
       return res.status(400).json({ message: "This auction is not open for bidding" });
     }
 
-    const [[membership]] = await connection.query(
+    const [[membership]] = await dbPromise.query(
       `
         SELECT cm.*, p.payment_id
         FROM chit_members cm
@@ -300,7 +296,7 @@ const placeBid = async (req, res) => {
       return res.status(400).json({ message: "Members who already won cannot bid again" });
     }
 
-    const summary = await getMemberFinancialSummary(connection, auction, memberId);
+    const summary = await getMemberFinancialSummary(dbPromise, auction, memberId);
 
     if (summary.isDefaulter) {
       return res.status(400).json({ message: "Defaulters cannot participate in auctions" });
@@ -320,7 +316,7 @@ const placeBid = async (req, res) => {
       });
     }
 
-    await connection.query(
+    await dbPromise.query(
       `
         INSERT INTO bids (
           auction_id,
@@ -352,15 +348,12 @@ const placeBid = async (req, res) => {
       ]
     );
 
-    await connection.commit();
     return res.status(201).json({
       message: "Bid placed successfully",
       bid_preview: preview,
     });
   } catch (error) {
     return res.status(500).json({ message: error.message });
-  } finally {
-    if (connection) { try { await connection.rollback(); } finally { connection.release(); } }
   }
 };
 
@@ -422,7 +415,7 @@ const calculateAuctionResult = async (req, res) => {
         SELECT *
         FROM bids
         WHERE auction_id = ?
-        ORDER BY discount_percent DESC, bid_at ASC, bid_id ASC
+        ORDER BY discount_percent DESC, bid_at ASC
       `,
       [auctionId]
     );
@@ -693,8 +686,6 @@ const calculateAuctionResult = async (req, res) => {
       },
     });
 
-    await connection.query("INSERT INTO notifications (user_id, type, message) SELECT member_id, 'AUCTION_RESULT', ? FROM chit_members WHERE chit_id = ?", [`Auction #${auctionId} closed. View the result and your wallet for payout or dividends.`, auction.chit_id]);
-    await connection.query("INSERT INTO monthly_reports (chit_id, month_number, collected_amount, pending_amount, paid_count, unpaid_count) VALUES (?, ?, ?, 0, ?, ?) ON DUPLICATE KEY UPDATE collected_amount=VALUES(collected_amount), paid_count=VALUES(paid_count), unpaid_count=VALUES(unpaid_count)", [auction.chit_id, auction.installment_number, auction.pool_amount, auction.paid_member_count, Math.max(0, auction.total_members-auction.paid_member_count)]);
     await connection.commit();
 
     return res.status(200).json({
@@ -754,7 +745,6 @@ const getAuctionDetails = async (req, res) => {
       return res.status(404).json({ message: "Auction not found" });
     }
 
-    if (req.user.role === "ADMIN" && Number(auction.admin_id) !== Number(userId)) return res.status(403).json({ message: "You do not manage this auction" });
     if (req.user.role === "MEMBER") {
       const [[membership]] = await dbPromise.query(
         "SELECT chit_member_id FROM chit_members WHERE chit_id = ? AND member_id = ?",
@@ -781,7 +771,7 @@ const getAuctionDetails = async (req, res) => {
         FROM bids b
         JOIN users u ON u.user_id = b.member_id
         WHERE b.auction_id = ?
-        ORDER BY b.discount_percent DESC, b.bid_at ASC, b.bid_id ASC
+        ORDER BY b.discount_percent DESC, b.bid_at ASC
       `,
       [auctionId]
     );
@@ -797,7 +787,10 @@ const getAuctionDetails = async (req, res) => {
     return res.status(200).json({
       auction,
       cashflow_preview: cashflowPreview,
-      bids,
+      bids:
+        req.user.role === "ADMIN" || Number(auction.admin_id) === Number(userId)
+          ? bids
+          : bids.filter((bid) => Number(bid.member_id) === Number(userId)),
     });
   } catch (error) {
     return res.status(500).json({ message: error.message });

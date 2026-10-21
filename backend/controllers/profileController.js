@@ -1,32 +1,12 @@
-const fs = require("fs");
-const path = require("path");
-const crypto = require("crypto");
-const sharp = require("sharp");
+const { processAvatar, AvatarError } = require("../services/avatarImage");
+const { getAvatarStorage, getAvatarUrl, KEY_PATTERN } = require("../services/avatarStorage");
+const { createAvatarService } = require("../services/avatarService");
 const db = require("../db");
 const { encryptText, maskAccountNumber } = require("../services/encryptionService");
-const { saveAvatar, deleteAvatar, getAvatarUrl, savePrivateKycDocument } = require("../services/storageService");
 const { recordAuditLog } = require("../utils/auditLog");
+const { isEligible, configuration } = require("../services/kyc/kycPolicy");
 
 const dbPromise = db.promise();
-
-// Helper to calculate SHA-256 hash
-function sha256Hash(text) {
-  return crypto.createHash("sha256").update(String(text).trim().toUpperCase()).digest("hex");
-}
-
-// Mask PAN: ABCDE1234F -> ABCDE****F
-function maskPan(pan) {
-  const clean = String(pan).trim().toUpperCase();
-  if (clean.length < 10) return "ABCDE****F";
-  return clean.slice(0, 5) + "****" + clean.slice(9);
-}
-
-// Mask Aadhaar: 123456789012 -> XXXX-XXXX-9012
-function maskAadhaar(aadhaar) {
-  const clean = String(aadhaar).replace(/\D/g, "");
-  if (clean.length < 12) return "XXXX-XXXX-1234";
-  return "XXXX-XXXX-" + clean.slice(8);
-}
 
 /**
  * 1. Get Logged-in Profile Overview
@@ -46,8 +26,7 @@ exports.getProfile = async (req, res) => {
     if (!user) return res.status(404).json({ message: "User not found" });
 
     const [[kyc]] = await dbPromise.query(
-      `SELECT status, pan_number_masked, aadhaar_number_masked, rejection_reason, submitted_at, verified_at 
-       FROM user_kyc WHERE user_id = ?`,
+      "SELECT * FROM user_kyc WHERE user_id = ?",
       [userId]
     );
 
@@ -57,13 +36,16 @@ exports.getProfile = async (req, res) => {
     );
 
     const avatarUrl = getAvatarUrl(user.avatar_key);
+    const { avatar_key: _avatarKey, ...publicUser } = user;
+    res.setHeader("Cache-Control", "private, no-store");
 
     return res.status(200).json({
       user: {
-        ...user,
+        ...publicUser,
+        verification_status: isEligible(kyc) && configuration().mode === "LIVE" ? "VERIFIED" : "PENDING",
         avatarUrl,
       },
-      kyc: kyc || { status: user.verification_status },
+      kyc: { eligible: isEligible(kyc), simulated: isEligible(kyc) && configuration().mode === "SIMULATED" },
       wallet: wallet || { balance: 0.0 },
     });
   } catch (error) {
@@ -106,352 +88,68 @@ exports.updateProfile = async (req, res) => {
   }
 };
 
-/**
- * 2b. Upload & Process Profile Avatar Photo (512x512 WebP Cover Crop)
- */
+function avatarService() {
+  return createAvatarService({ db: dbPromise, storage: getAvatarStorage(), audit: recordAuditLog });
+}
+
+function avatarError(res, error) {
+  console.error("Avatar request failed:", error);
+  return res.status(error instanceof AvatarError ? error.status : 500).json({
+    message: error instanceof AvatarError ? error.message : "Unable to change your photo. Please try again.",
+  });
+}
+
 exports.uploadAvatar = async (req, res) => {
-  let savedNewKey = null;
+  if (!req.user?.id) return res.status(401).json({ message: "Unauthorized" });
   try {
-    const userId = req.user?.id;
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-
-    if (!req.file || !req.file.buffer) {
-      return res.status(400).json({ message: "No image file uploaded." });
-    }
-
-    // 1. Strict MIME type check
-    const allowedMimeTypes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
-    if (!allowedMimeTypes.includes(req.file.mimetype)) {
-      return res.status(400).json({ message: "Invalid image format. Only JPEG, PNG, and WEBP files are allowed." });
-    }
-
-    // 2. Multi-layer image validation & 512x512 cover crop via Sharp
-    let processedBuffer;
-    try {
-      processedBuffer = await sharp(req.file.buffer)
-        .resize(512, 512, { fit: "cover", position: "center" })
-        .toFormat("webp", { quality: 85 })
-        .toBuffer();
-    } catch (sharpErr) {
-      console.error("Sharp Image Processing Error:", sharpErr);
-      return res.status(400).json({ message: "Corrupted or invalid image file." });
-    }
-
-    // 3. Save new image file to disk via StorageService
-    savedNewKey = saveAvatar(processedBuffer, userId);
-
-    // 4. Fetch current avatar_key from DB
-    const [[currentUser]] = await dbPromise.query(
-      "SELECT avatar_key FROM users WHERE user_id = ?",
-      [userId]
-    );
-    const oldAvatarKey = currentUser?.avatar_key;
-
-    // 5. Update DB to point to new avatar_key
-    await dbPromise.query(
-      "UPDATE users SET avatar_key = ? WHERE user_id = ?",
-      [savedNewKey, userId]
-    );
-
-    // 6. DB Update Succeeded -> Clean up old avatar image file
-    if (oldAvatarKey) {
-      deleteAvatar(oldAvatarKey);
-    }
-
-    await recordAuditLog(dbPromise, {
-      userId,
-      actionType: "AVATAR_UPDATED",
-      referenceType: "USER",
-      referenceId: userId,
-      details: { avatar_key: savedNewKey },
-    });
-
-    const fullAvatarUrl = getAvatarUrl(savedNewKey);
-
-    return res.status(200).json({
-      message: "Profile photo updated successfully",
-      avatarUrl: fullAvatarUrl,
-    });
-  } catch (error) {
-    console.error("Upload Avatar Error:", error);
-
-    // DB Update Failed -> Delete newly written image file to rollback
-    if (savedNewKey) {
-      deleteAvatar(savedNewKey);
-    }
-
-    return res.status(500).json({ message: error.message || "Error processing avatar upload" });
-  }
-};
-
-/**
- * 2c. Remove Profile Avatar Photo
- */
-exports.deleteAvatar = async (req, res) => {
-  try {
-    const userId = req.user?.id;
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-
-    // 1. Fetch current avatar_key
-    const [[currentUser]] = await dbPromise.query(
-      "SELECT avatar_key FROM users WHERE user_id = ?",
-      [userId]
-    );
-    const currentAvatarKey = currentUser?.avatar_key;
-
-    // 2. Clear DB reference
-    await dbPromise.query(
-      "UPDATE users SET avatar_key = NULL WHERE user_id = ?",
-      [userId]
-    );
-
-    // 3. Clean up physical file (safely ignored if unlinking fails)
-    if (currentAvatarKey) {
-      deleteAvatar(currentAvatarKey);
-    }
-
-    await recordAuditLog(dbPromise, {
-      userId,
-      actionType: "AVATAR_DELETED",
-      referenceType: "USER",
-      referenceId: userId,
-      details: { deletedKey: currentAvatarKey },
-    });
-
-    return res.status(200).json({
-      message: "Profile photo removed successfully",
-      avatarUrl: null,
-    });
-  } catch (error) {
-    console.error("Delete Avatar Error:", error);
-    return res.status(500).json({ message: "Error deleting profile photo" });
-  }
-};
-
-/**
- * 3. Submit Member KYC Credentials & Document Proof
- */
-exports.submitKyc = async (req, res) => {
-  try {
-    const userId = req.user?.id;
-    const { pan_number, aadhaar_number, id_document_base64, document_name } = req.body;
-
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-    if (!pan_number || !aadhaar_number) {
-      return res.status(400).json({ message: "PAN number and Aadhaar number are required." });
-    }
-
-    const cleanPan = String(pan_number).trim().toUpperCase();
-    const cleanAadhaar = String(aadhaar_number).replace(/\D/g, "");
-
-    if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(cleanPan)) {
-      return res.status(400).json({ message: "Invalid PAN number format (e.g. ABCDE1234F)." });
-    }
-    if (!/^\d{12}$/.test(cleanAadhaar)) {
-      return res.status(400).json({ message: "Aadhaar number must contain exactly 12 digits." });
-    }
-
-    const panHash = sha256Hash(cleanPan);
-    const aadhaarHash = sha256Hash(cleanAadhaar);
-
-    // Check uniqueness across other users
-    const [[dupPan]] = await dbPromise.query(
-      "SELECT user_id FROM user_kyc WHERE pan_number_hash = ? AND user_id <> ?",
-      [panHash, userId]
-    );
-    if (dupPan) return res.status(400).json({ message: "This PAN number is already registered to another account." });
-
-    const [[dupAadhaar]] = await dbPromise.query(
-      "SELECT user_id FROM user_kyc WHERE aadhaar_number_hash = ? AND user_id <> ?",
-      [aadhaarHash, userId]
-    );
-    if (dupAadhaar) return res.status(400).json({ message: "This Aadhaar number is already registered to another account." });
-
-    // Handle document storage
-    let docPath = "storage/private_kyc_docs/default-placeholder.pdf";
-    if (id_document_base64) {
-      const buffer = Buffer.from(id_document_base64.split(",")[1] || id_document_base64, "base64");
-      docPath = savePrivateKycDocument(buffer, document_name || "document.pdf");
-    }
-
-    const maskedPan = maskPan(cleanPan);
-    const maskedAadhaar = maskAadhaar(cleanAadhaar);
-
-    const connection = await dbPromise.getConnection();
-    await connection.beginTransaction();
-
-    try {
-      // Upsert user_kyc
-      const [kycRes] = await connection.query(
-        `INSERT INTO user_kyc (user_id, pan_number_masked, pan_number_hash, aadhaar_number_masked, aadhaar_number_hash, id_document_path, status)
-         VALUES (?, ?, ?, ?, ?, ?, 'PENDING')
-         ON DUPLICATE KEY UPDATE 
-           pan_number_masked = VALUES(pan_number_masked),
-           pan_number_hash = VALUES(pan_number_hash),
-           aadhaar_number_masked = VALUES(aadhaar_number_masked),
-           aadhaar_number_hash = VALUES(aadhaar_number_hash),
-           id_document_path = VALUES(id_document_path),
-           status = 'PENDING',
-           rejection_reason = NULL,
-           submitted_at = CURRENT_TIMESTAMP`,
-        [userId, maskedPan, panHash, maskedAadhaar, aadhaarHash, docPath]
-      );
-
-      const [[currentKyc]] = await connection.query("SELECT kyc_id FROM user_kyc WHERE user_id = ?", [userId]);
-      const kycId = currentKyc.kyc_id;
-
-      // Update user verification_status to PENDING
-      await connection.query("UPDATE users SET verification_status = 'PENDING' WHERE user_id = ?", [userId]);
-
-      // Record immutable KYC history entry
-      await connection.query(
-        `INSERT INTO user_kyc_history (kyc_id, user_id, action_type, status, performed_by)
-         VALUES (?, ?, 'SUBMITTED', 'PENDING', ?)`,
-        [kycId, userId, userId]
-      );
-
-      await connection.commit();
-
-      await recordAuditLog(dbPromise, {
-        userId,
-        actionType: "KYC_SUBMITTED",
-        referenceType: "USER",
-        referenceId: userId,
-        details: { maskedPan, maskedAadhaar },
-      });
-
-      return res.status(200).json({ message: "KYC documents submitted successfully for Admin review." });
-    } catch (err) {
-      await connection.rollback();
-      throw err;
-    } finally {
-      connection.release();
-    }
-  } catch (error) {
-    console.error("Submit KYC Error:", error);
-    return res.status(500).json({ message: error.message || "Error submitting KYC" });
-  }
-};
-
-/**
- * 4. Get Current KYC Details & History Timeline
- */
-exports.getKycDetails = async (req, res) => {
-  try {
-    const userId = req.user?.id;
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-
-    const [[kyc]] = await dbPromise.query(
-      `SELECT kyc_id, user_id, pan_number_masked, aadhaar_number_masked, verification_provider, status, rejection_reason, submitted_at, verified_at
-       FROM user_kyc WHERE user_id = ?`,
-      [userId]
-    );
-
-    if (!kyc) {
-      return res.status(200).json({ kyc: null, history: [] });
-    }
-
-    const [history] = await dbPromise.query(
-      `SELECT h.*, u.name AS actor_name 
-       FROM user_kyc_history h JOIN users u ON u.user_id = h.performed_by 
-       WHERE h.kyc_id = ? ORDER BY h.performed_at DESC`,
-      [kyc.kyc_id]
-    );
-
-    return res.status(200).json({ kyc, history });
-  } catch (error) {
-    console.error("Get KYC Details Error:", error);
-    return res.status(500).json({ message: "Error fetching KYC details" });
-  }
-};
-
-/**
- * 5. Private Authorized Endpoint to Stream KYC Document
- */
-exports.streamPrivateKycDocument = async (req, res) => {
-  try {
-    const userId = req.user?.id;
-    const { kycId } = req.params;
-
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-
-    const [[kycRecord]] = await dbPromise.query(
-      "SELECT kyc_id, user_id, id_document_path FROM user_kyc WHERE kyc_id = ?",
-      [kycId]
-    );
-
-    if (!kycRecord) return res.status(404).json({ message: "KYC document record not found" });
-
-    // Enforce Authorization: Only document owner or Admin can stream file
-    if (req.user.role !== "ADMIN" && Number(userId) !== Number(kycRecord.user_id)) {
-      return res.status(403).json({ message: "Forbidden: You do not have permission to view this document." });
-    }
-
-    const filePath = kycRecord.id_document_path;
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ message: "File not found on storage server" });
-    }
-
+    const buffer = await processAvatar(req.file?.buffer, req.body?.crop);
+    const key = await avatarService().replace(req.user.id, buffer);
     res.setHeader("Cache-Control", "private, no-store");
-    return res.sendFile(path.resolve(filePath));
-  } catch (error) {
-    console.error("Stream Document Error:", error);
-    return res.status(500).json({ message: "Error streaming document" });
-  }
+    return res.json({ message: "Profile photo updated successfully", avatarUrl: getAvatarUrl(key) });
+  } catch (error) { return avatarError(res, error); }
 };
 
-/**
- * 6. Get & Update Notification Preferences
- */
-exports.getNotificationPreferences = async (req, res) => {
+exports.deleteAvatar = async (req, res) => {
+  if (!req.user?.id) return res.status(401).json({ message: "Unauthorized" });
   try {
-    const userId = req.user?.id;
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
+    await avatarService().remove(req.user.id);
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.json({ message: "Profile photo removed successfully", avatarUrl: null });
+  } catch (error) { return avatarError(res, error); }
+};
 
-    let [[prefs]] = await dbPromise.query(
-      "SELECT * FROM user_notification_preferences WHERE user_id = ?",
-      [userId]
-    );
-
-    if (!prefs) {
-      await dbPromise.query(
-        "INSERT INTO user_notification_preferences (user_id) VALUES (?)",
-        [userId]
-      );
-      [[prefs]] = await dbPromise.query(
-        "SELECT * FROM user_notification_preferences WHERE user_id = ?",
-        [userId]
-      );
+exports.getAvatar = async (req, res) => {
+  if (!req.user?.id) return res.status(401).json({ message: "Unauthorized" });
+  res.setHeader("Cache-Control", "private, no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  try {
+    const [[user]] = await dbPromise.query("SELECT avatar_key FROM users WHERE user_id = ?", [req.user.id]);
+    if (!user?.avatar_key || !KEY_PATTERN.test(user.avatar_key)) {
+      return res.status(404).json({ message: "Profile photo not found" });
     }
-
-    return res.status(200).json(prefs);
+    const image = await getAvatarStorage().read(user.avatar_key);
+    return res.type("image/webp").send(image);
   } catch (error) {
-    return res.status(500).json({ message: "Error fetching notification preferences" });
+    if (error.code === "ENOENT" || error.name === "NoSuchKey" || error.$metadata?.httpStatusCode === 404) {
+      return res.status(404).json({ message: "Profile photo not found" });
+    }
+    console.error("Avatar retrieval failed:", error);
+    return res.status(503).json({ message: "Profile photo is temporarily unavailable" });
   }
 };
 
-exports.updateNotificationPreferences = async (req, res) => {
+exports.getNotificationPreferences = async (req,res) => {
   try {
-    const userId = req.user?.id;
-    const { in_app_enabled, email_enabled, sms_enabled, push_enabled } = req.body;
-
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
-
-    await dbPromise.query(
-      `INSERT INTO user_notification_preferences (user_id, in_app_enabled, email_enabled, sms_enabled, push_enabled)
-       VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE 
-         in_app_enabled = VALUES(in_app_enabled),
-         email_enabled = VALUES(email_enabled),
-         sms_enabled = VALUES(sms_enabled),
-         push_enabled = VALUES(push_enabled)`,
-      [userId, in_app_enabled ? 1 : 0, email_enabled ? 1 : 0, sms_enabled ? 1 : 0, push_enabled ? 1 : 0]
-    );
-
-    return res.status(200).json({ message: "Notification preferences updated successfully" });
-  } catch (error) {
-    return res.status(500).json({ message: "Error updating notification preferences" });
-  }
+    const [[user]]=await dbPromise.query('SELECT routine_sms FROM users WHERE user_id=?',[req.user.id]);
+    return res.json({in_app_enabled:1,sms_enabled:user.routine_sms,email_enabled:0,push_enabled:0});
+  }catch{return res.status(503).json({message:'Preferences are temporarily unavailable.'});}
+};
+exports.updateNotificationPreferences = async (req,res) => {
+  try {
+    if(typeof req.body.sms_enabled!=='boolean' && ![0,1].includes(req.body.sms_enabled)) return res.status(400).json({message:'Choose a valid SMS preference.'});
+    await dbPromise.query('UPDATE users SET routine_sms=? WHERE user_id=?',[Boolean(req.body.sms_enabled),req.user.id]);
+    return res.json({message:'Routine SMS preference saved. Security and transaction notices remain enabled.'});
+  }catch{return res.status(503).json({message:'Preferences are temporarily unavailable.'});}
 };
 
 /**
@@ -584,8 +282,8 @@ exports.getActiveSessions = async (req, res) => {
     const [sessions] = await dbPromise.query(
       `SELECT session_id, device_info, ip_address, last_active_at, created_at,
               (session_id = ?) AS is_current
-       FROM user_sessions WHERE user_id = ? AND is_revoked = 0 ORDER BY last_active_at DESC`,
-      [req.user.session_id || 0, userId]
+       FROM user_sessions WHERE user_id = ? AND is_revoked = 0 AND token_version=? AND created_at>NOW()-INTERVAL 1 DAY ORDER BY last_active_at DESC`,
+      [req.user.session_id || 0, userId, req.user.token_version]
     );
 
     return res.status(200).json(sessions);
@@ -707,15 +405,4 @@ exports.deactivateAccount = async (req, res) => {
     console.error("Deactivate Error:", error);
     return res.status(500).json({ message: error.message || "Error deactivating account" });
   }
-};
-
-// Retrieve only the signed-in user's current photo, never a client supplied path.
-exports.readAvatar = async (req, res) => {
-  try {
-    const [[user]] = await dbPromise.query('SELECT avatar_key FROM users WHERE user_id = ?', [req.user.id]);
-    if (!/^avatars\/users\/\d+\/[a-f0-9]{32}\.webp$/.test(user?.avatar_key || '')) return res.sendStatus(404);
-    const base = require('../services/storageService').UPLOADS_BASE_DIR;
-    res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
-    res.sendFile(path.resolve(base, user.avatar_key), err => { if (err && !res.headersSent) res.sendStatus(404); });
-  } catch { res.status(500).json({ message: 'Unable to retrieve photo.' }); }
 };

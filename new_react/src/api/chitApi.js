@@ -1,4 +1,7 @@
 import api from "./client";
+import { confirmSensitiveAction } from '../utils/actionConfirmation';
+export const reviewSettlement = async (chitId) => (await api.get(`/chits/${chitId}/settlement`)).data;
+export const confirmSettlement = async (chitId, review_token) => (await api.post(`/chits/${chitId}/settlement`, { review_token, reviewed: true },{headers:{'X-Action-Confirmation':await confirmSensitiveAction()}})).data;
 
 export const getChits = async () => {
   const response = await api.get("/chits");
@@ -10,6 +13,22 @@ export const getChitDetails = async (chitId) => {
   return response.data;
 };
 
+export const releasePayout = async (chitId, installmentNumber) => {
+  const confirmation=await confirmSensitiveAction();
+  const response = await api.post(`/chits/${chitId}/payouts/${installmentNumber}/release`, {}, {headers:{'X-Action-Confirmation':confirmation}});
+  return response.data;
+};
+
+export const setGroupCommission = async (chitId, amount) => {
+  const response = await api.patch(`/chits/${chitId}/commission`, { admin_commission_amount: amount });
+  return response.data;
+};
+
+export const deleteChit = async (chitId) => {
+  const response = await api.delete(`/chits/${chitId}`);
+  return response.data;
+};
+
 export const createChit = async (chitData) => {
   const response = await api.post("/chits", chitData);
   return response.data;
@@ -17,6 +36,11 @@ export const createChit = async (chitData) => {
 
 export const createWizardChit = async (data) => {
   const response = await api.post("/chits/wizard/create", data);
+  return response.data;
+};
+
+export const updateWizardChit = async (chitId, data) => {
+  const response = await api.patch(`/chits/wizard/${chitId}`, data);
   return response.data;
 };
 

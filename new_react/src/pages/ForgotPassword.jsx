@@ -1,10 +1,8 @@
-import useAppInfo from "../hooks/useAppInfo";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { requestPasswordReset, verifyResetOtp, resetPassword } from "../api/authApi";
 
 function ForgotPassword() {
-  const appInfo = useAppInfo();
   const navigate = useNavigate();
 
   // Steps: 1 (Request), 2 (OTP for Phone), 3 (New Password), 4 (Success)
@@ -58,10 +56,6 @@ function ForgotPassword() {
 
       if (res.dev_otp) {
         setDevOtp(res.dev_otp);
-      } else if (!isEmail && import.meta.env.DEV) {
-        setInfoMessage(
-          `No registered user found for '${identifier.trim()}'. Try entering a registered test phone: 9876543210 or 9876543211.`
-        );
       }
 
       if (res.dev_link) setDevLink(res.dev_link);
@@ -171,7 +165,6 @@ function ForgotPassword() {
           </div>
         )}
 
-        {appInfo?.demo && <p className="alert alert-accent">Demo SMS and email are simulated. Ask the organizer for the recovery code from the private demo log.</p>}
         {/* STEP 1: Request Password Reset */}
         {step === 1 && (
           <form onSubmit={handleRequestSubmit}>
