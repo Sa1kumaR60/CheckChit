@@ -90,6 +90,7 @@ async function action(user,id,kind,body={}) {
     if(kind==='details') {
       const [events]=await c.query('SELECT b.*,u.name AS member_name FROM auction_offers b JOIN users u ON u.user_id=b.member_id WHERE auction_id=? ORDER BY id DESC',[id]);
       const [withdrawals]=await c.query('SELECT member_id FROM auction_exits WHERE auction_id=?',[id]);
+      if (!owner && Number(a.winning_member_id)!==Number(user.id)) a.release_json=null;
       return {auction:{...a, next_minimum:R.bidMinimum(a,b,a.increment_amount),server_time:new Date().toISOString(),rules:parse(a.rules_json),flow_version:2},bids:events,withdrawals,leader:b};
     }
 

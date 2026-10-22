@@ -119,13 +119,17 @@ const makePayment = async (req, res) => {
         throw new Error("Payment already recorded for this installment");
       }
 
+      const obligation = (await getMemberFinancialSummary(connection,lockedChit,memberId,payment_date)).obligations.find(o=>o.installment_number===installmentNumber);
+      const walletCharge = obligation.total;
+      const recordedFine = obligation.fine + (obligation.offset_fine || 0);
+      const recordedTotal = amountDue + recordedFine;
       const [[wallet]] = await connection.query("SELECT * FROM wallets WHERE user_id = ? FOR UPDATE", [memberId]);
       
-      if (!wallet || wallet.balance < paymentBreakdown.totalPayable) {
+      if (!wallet || Number(wallet.balance) - Number(wallet.held_balance || 0) < walletCharge) {
         throw new Error("Insufficient wallet balance");
       }
 
-      await connection.query("UPDATE wallets SET balance = balance - ? WHERE wallet_id = ?", [paymentBreakdown.totalPayable, wallet.wallet_id]);
+      await connection.query("UPDATE wallets SET balance = balance - ? WHERE wallet_id = ?", [walletCharge, wallet.wallet_id]);
 
       const [result] = await connection.query(
         `
@@ -151,8 +155,8 @@ const makePayment = async (req, res) => {
           dueDate,
           payment_date,
           amountDue,
-          paymentBreakdown.lateFee,
-          paymentBreakdown.totalPayable,
+          recordedFine,
+          recordedTotal,
           "WALLET",
           paymentBreakdown.paymentStatus,
           notes,
@@ -163,7 +167,7 @@ const makePayment = async (req, res) => {
 
       await connection.query(
         "INSERT INTO transactions (wallet_id, amount, type, reference_id, reference_type, description) VALUES (?, ?, 'INSTALLMENT_PAYMENT', ?, 'PAYMENT', ?)",
-        [wallet.wallet_id, paymentBreakdown.totalPayable, paymentId, `Installment payment for chit ${chit_id}`]
+        [wallet.wallet_id, walletCharge, paymentId, `Installment payment for chit ${chit_id}`]
       );
 
       await recordAuditLog(connection, {
@@ -175,13 +179,14 @@ const makePayment = async (req, res) => {
           chit_id: Number(chit_id),
           installment_number: installmentNumber,
           amount_due: amountDue,
-          late_fee: paymentBreakdown.lateFee,
-          amount_paid: paymentBreakdown.totalPayable,
+          late_fee: recordedFine,
+          amount_paid: recordedTotal,
+          wallet_debit: walletCharge,
           payment_mode: "WALLET",
         },
       });
 
-      if (paymentBreakdown.lateFee > 0) {
+      if (recordedFine > 0) {
         await connection.query(
           `
             INSERT INTO penalties (
@@ -203,13 +208,14 @@ const makePayment = async (req, res) => {
             memberId,
             installmentNumber,
             finePolicy ? 0 : chit.late_fee_rate,
-            paymentBreakdown.lateFee,
+            recordedFine,
             finePolicy ? "Configured block/monthly fine applied" : "Late payment fee applied",
           ]
         );
       }
 
       await upsertMonthlyPool(connection, lockedChit, installmentNumber);
+      await require('../services/payoutDeductions').repay(connection,lockedChit);
 
       const summary = await getMemberFinancialSummary(connection, lockedChit, memberId);
       await connection.query(
@@ -217,7 +223,7 @@ const makePayment = async (req, res) => {
         [summary.unpaidCount, summary.isDefaulter ? "DEFAULTER" : "PAID_CURRENT", chit_id, memberId]
       );
 
-      const chitStatus = await syncFixedChitSettlement(connection, lockedChit);
+      const chitStatus = lockedChit.type === 'AUCTION' ? await require('../services/payoutDeductions').syncStatus(connection,lockedChit) : await syncFixedChitSettlement(connection, lockedChit);
 
       let meritScoreDelta = 0;
       if (paymentBreakdown.paymentStatus === 'PAID_ON_TIME') {
@@ -243,8 +249,9 @@ const makePayment = async (req, res) => {
           installment_number: installmentNumber,
           due_date: dueDate,
           amount_due: amountDue,
-          late_fee: paymentBreakdown.lateFee,
-          amount_paid: paymentBreakdown.totalPayable,
+          late_fee: recordedFine,
+          amount_paid: recordedTotal,
+          wallet_debit: walletCharge,
           payment_status: paymentBreakdown.paymentStatus,
         },
         summary,
@@ -379,7 +386,7 @@ const getPaymentStatus = async (req, res) => {
 
         return {
           installment_number: installmentNumber,
-          amount_due: amountDue,
+          amount_due: summary.obligations.find(o => o.installment_number === installmentNumber)?.principal ?? amountDue,
           fine: summary.obligations.find(o => o.installment_number === installmentNumber)?.fine || 0,
           total_payable: summary.obligations.find(o => o.installment_number === installmentNumber)?.total || amountDue,
           is_post_availing:

@@ -1,3 +1,4 @@
+const Deductions = require("../services/payoutDeductions");
 const Calendar = require("../services/chitCalendar");
 const Fines = require("../services/installmentFines");
 const { getInstallmentState, isSettledPayment } = require("./installmentEligibility");
@@ -65,13 +66,18 @@ const getMemberFinancialSummary = async (db, chit, memberId, referenceDate) => {
   const penaltyTotal = roundCurrency(
     payments.filter(isSettledPayment).reduce((total, payment) => total + Number(payment.late_fee || 0), 0)
   );
-  const pendingDues = getPendingDuesAmount({
+  let pendingDues = getPendingDuesAmount({
     chit,
     monthlyRules,
     assignedMonth: membership?.assigned_month,
     unpaidInstallments,
   });
   const details = fineDetails(chit, unpaidInstallments, monthlyRules, membership?.assigned_month, referenceDate, policy);
+  if (chit.type === 'AUCTION') {
+    details.obligations = Deductions.subtract(details.obligations, await Deductions.totals(db,chit.chit_id,memberId));
+    pendingDues = roundCurrency(details.obligations.reduce((n,o)=>n+o.principal,0));
+    details.pendingFines = roundCurrency(details.obligations.reduce((n,o)=>n+o.fine,0));
+  }
   const unpaidCount = unpaidInstallments.length;
 
   return {
@@ -92,6 +98,11 @@ const getMemberFinancialSummary = async (db, chit, memberId, referenceDate) => {
 
 const getChitFinancialOverview = async (db, chit, members, referenceDate) => {
   referenceDate ||= await Calendar.today(db, chit.admin_id);
+  if (chit.type === 'AUCTION') {
+    const result = [];
+    for (const member of members) result.push({...member,summary:await getMemberFinancialSummary(db,chit,member.member_id||member.user_id,referenceDate)});
+    return result;
+  }
   const policy = await Fines.policy(db, chit.chit_id);
   const [allPayments] = await db.query(
     `
@@ -120,7 +131,7 @@ const getChitFinancialOverview = async (db, chit, members, referenceDate) => {
     const onTimeCount = payments.filter(p => p.payment_status === "PAID_ON_TIME").length;
     const latePaymentCount = payments.filter(p => p.payment_status === "LATE_PAYMENT").length;
     const penaltyTotal = roundCurrency(payments.filter(isSettledPayment).reduce((t, p) => t + Number(p.late_fee || 0), 0));
-    const pendingDues = getPendingDuesAmount({
+    let pendingDues = getPendingDuesAmount({
       chit,
       monthlyRules,
       assignedMonth: member.assigned_month,

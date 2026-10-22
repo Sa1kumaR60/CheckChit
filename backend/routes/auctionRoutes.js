@@ -21,6 +21,12 @@ const dispatch = (kind,legacy) => async(req,res,next) => {
   } catch(e) { return res.status(500).json({message:e.message}); }
 };
 router.post("/start", authMiddleware, endpoint('start'));
+const payout = release => async(req,res) => {
+  try {res.json(await require('../services/auctionPayouts').action(req.user,req.params.auctionId,release,req.body));}
+  catch(e){res.status(e.status||500).json({message:e.message});}
+};
+router.get('/:auctionId/payout-preview',authMiddleware,payout(false));
+router.post('/:auctionId/release',authMiddleware,require('../controllers/securityController').requireRecentConfirmation,payout(true));
 for (const kind of ['heartbeat','resume','close','withdraw','cancel']) router.post(`/:auctionId/${kind}`,authMiddleware,endpoint(kind));
 router.get("/:auctionId", authMiddleware, dispatch("details",getAuctionDetails));
 router.post("/:auctionId/bids", authMiddleware, requireVerifiedKyc, dispatch("bid",placeBid));
