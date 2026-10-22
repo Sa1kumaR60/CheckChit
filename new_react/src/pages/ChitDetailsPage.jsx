@@ -437,49 +437,12 @@ function ChitDetailsPage() {
                 )}
               </div>
 
-              {/* Auction preview calculator */}
               {details.chit.type !== "FIXED" && <div className="glass-card">
-                <h2 className="mb-4">Monthly Pool Estimator</h2>
-                <p style={{ color: "var(--text-secondary)", fontSize: "0.85rem", marginBottom: "1rem" }}>
-                  Based on the latest collected monthly pool. Theoretical chit value is not used for payout.
-                </p>
-
-                {details.cashflow_preview ? (
-                  <div className="calculator-preview">
-                    <div className="preview-row">
-                      <span>Collected Amount:</span>
-                      <strong>₹{Number(details.cashflow_preview.collectedAmount).toLocaleString("en-IN")}</strong>
-                    </div>
-                    <div className="preview-row">
-                      <span>Paid Members:</span>
-                      <strong>{details.cashflow_preview.paidMemberCount}</strong>
-                    </div>
-                    <div className="preview-row">
-                      <span>Commission:</span>
-                      <strong>₹{Number(details.cashflow_preview.adminCommissionAmount).toLocaleString("en-IN")}</strong>
-                    </div>
-                    <div className="preview-row">
-                      <span>Reserve:</span>
-                      <strong>₹{Number(details.cashflow_preview.reserveAmount).toLocaleString("en-IN")}</strong>
-                    </div>
-                    <div className="preview-row total">
-                      <span>Safe Winner Payout at 5% Discount:</span>
-                      <span style={{ color: "var(--success)" }}>
-                        ₹{Number(details.cashflow_preview.winnerPayout).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                    <div className="preview-row total" style={{ borderTop: "none", paddingTop: 0 }}>
-                      <span>Dividend per paid eligible member:</span>
-                      <span style={{ color: "var(--accent)" }}>
-                        + ₹{Number(details.cashflow_preview.distributionPerMember).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="alert alert-info">
-                    No monthly collection pool exists yet. Member payments will create installment pools automatically.
-                  </div>
-                )}
+                <h2>Auction prize</h2>
+                <p>Highest rupee discount wins. The prize before dues and fines is the chit value minus the winning discount.</p>
+                <p>Opening bid: {money(Number(details.chit.chit_value)*Number(details.chit.admin_commission_rate))} INR.</p>
+                <p>Declaring a winner does not release money. Commission, dividends and dues are settled in the payout step.</p>
+                <button className="btn btn-primary" onClick={()=>navigate('/auctions')}>View auctions</button>
               </div>}
 
             </div>

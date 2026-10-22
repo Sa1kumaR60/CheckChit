@@ -36,8 +36,9 @@ async function main() {
     await require('./run_migration_016').migrate(connection);
     await require('./run_migration_016').migrate(connection);
     await require('./run_migration_018').migrate(connection);
+    await require('./run_migration_019').migrate(connection);
     const backend = path.join(__dirname, "..");
-    const files = ["installmentFines.test.js", "installmentEligibility.test.js", "installmentPayments.integration.test.js", "fixedChit.test.js", "fixedPayouts.integration.test.js", "cf2Reserve.test.js", "cf2Reserve.integration.test.js", "wizard.integration.test.js"].map(file => `tests/${file}`);
+    const files = ["auctionBidding.integration.test.js", "installmentFines.test.js", "installmentEligibility.test.js", "installmentPayments.integration.test.js", "fixedChit.test.js", "fixedPayouts.integration.test.js", "cf2Reserve.test.js", "cf2Reserve.integration.test.js", "wizard.integration.test.js"].map(file => `tests/${file}`);
     const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", ...files], {
       cwd: backend, env: { ...process.env, DB_NAME: database, NODE_ENV: "test", KYC_PROVIDER: "MOCK" },
       stdio: "inherit", timeout: 90000,

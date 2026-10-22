@@ -18,13 +18,15 @@ async function advance(db, adminId, expectedDate) {
   const date = dateKey(row.test_date);
   if (expectedDate !== date) throw Object.assign(new Error('The date changed. Refresh before advancing again.'), { status: 409 });
   const next = nextDay(date);
+  const [[running]] = await db.query("SELECT a.auction_id FROM auctions a JOIN chits c ON c.chit_id=a.chit_id JOIN auction_sessions s ON s.auction_id=a.auction_id WHERE c.admin_id=? AND a.status='RUNNING' LIMIT 1", [adminId]);
+  if (running) throw Object.assign(new Error('Complete the running auction before advancing the test date.'), { status: 409 });
   if (date.slice(0,7) !== next.slice(0,7)) {
     const [groups] = await db.query("SELECT * FROM chits WHERE admin_id=? AND status IN ('ACTIVE','PAYMENT_COLLECTION','AUCTION_RUNNING','PAYOUT_PENDING') FOR UPDATE", [adminId]);
     for (const chit of groups) {
       const count = getDueInstallmentCount(chit.start_date, chit.duration_months, date);
       const [rows] = chit.type === 'FIXED'
         ? await db.query('SELECT installment_number FROM fixed_chit_payouts WHERE chit_id=?', [chit.chit_id])
-        : await db.query("SELECT installment_number FROM auctions WHERE chit_id=? AND status='COMPLETED'", [chit.chit_id]);
+        : await db.query("SELECT a.installment_number FROM auctions a LEFT JOIN auction_sessions s ON s.auction_id=a.auction_id WHERE a.chit_id=? AND a.status='COMPLETED' AND (s.auction_id IS NULL OR s.released_at IS NOT NULL)", [chit.chit_id]);
       const paid = new Set(rows.map(r => Number(r.installment_number)));
       for (let month=1; month<=count; month++) if (!paid.has(month)) throw Object.assign(new Error(`Record the payout for ${chit.group_name}, month ${month}, before moving to the next month.`), { status: 409 });
     }

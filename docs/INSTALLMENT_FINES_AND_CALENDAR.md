@@ -26,8 +26,8 @@ requests cannot accidentally advance two days. Each admin controls only their
 own groups. Crossing a month boundary requires all elapsed monthly payouts
 for their active groups to have been recorded. Fixed payouts are checked in
 fixed_chit_payouts; the current legacy auction flow transfers money when it
-marks an auction COMPLETED. The future auction rewrite must change this gate
-to check explicit payout release, not merely auction closure.
+marks an auction COMPLETED. New auction sessions now require an explicit release record; winner declaration
+alone does not satisfy this gate.
 
 Payments, dues, fines, fixed-payout month eligibility, reserve settlement date,
 reminders, and month-boundary reports use the group's admin date. Calendar

@@ -54,4 +54,5 @@ app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   // Initialize scheduled tasks
   initCronJobs();
+  require("./services/auctionBidding").startWorker();
 });

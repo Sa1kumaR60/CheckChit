@@ -55,12 +55,14 @@ const createWizardChit = (req, res) => transact(req, res, async (connection) => 
   const configuration = normalizeWizardConfiguration(req.body);
   const finePolicy = req.body.fine_policy;
   if (finePolicy !== undefined) require("../services/installmentFines").validate(finePolicy);
+  if (configuration.type === "AUCTION") require("../services/auctionSettings").validate(req.body.auction_settings);
   const columns = Object.keys(configuration);
   const [result] = await connection.query(
     `INSERT INTO chits (admin_id, status, ${columns.join(", ")}) VALUES (?, 'DRAFT', ${columns.map(() => "?").join(", ")})`,
     [req.user.id, ...Object.values(configuration)]
   );
   if (finePolicy !== undefined) await require("../services/installmentFines").save(connection, result.insertId, finePolicy);
+  if (configuration.type === "AUCTION") await require("../services/auctionSettings").save(connection, result.insertId, req.body.auction_settings);
   const chatName = String(req.body.chat_name || configuration.group_name.slice(0, 120)).trim();
   if (!chatName || chatName.length > 120) fail('Chat name must contain 1 to 120 characters.');
   await connection.query('INSERT INTO chat_rooms (chit_id,name) VALUES (?,?)', [result.insertId, chatName]);
@@ -83,6 +85,7 @@ const updateWizardChit = (req, res) => transact(req, res, async (connection) => 
     [...Object.values(configuration), chit.chit_id]
   );
   if (req.body.fine_policy !== undefined) await require("../services/installmentFines").save(connection, chit.chit_id, req.body.fine_policy);
+  if (configuration.type === "AUCTION") await require("../services/auctionSettings").save(connection, chit.chit_id, req.body.auction_settings);
   // Any changed inputs invalidate the previous preview; the next wizard step saves fresh rules.
   await connection.query("DELETE FROM chit_monthly_rules WHERE chit_id = ?", [chit.chit_id]);
   if (Number(chit.total_members) !== configuration.total_members || chit.type !== configuration.type) {
@@ -124,8 +127,8 @@ const saveMonthlyRules = (req, res) => transact(req, res, async (connection) => 
       [chit.chit_id, rule.month_number,
         getChitFormat(chit) === "CF2" ? chit.chit_value : rule.payout_amount ?? null,
         rule.fixed_installment_amount ?? chit.monthly_installment,
-        rule.winner_pays_amount ?? null, rule.non_winner_pays_amount ?? null,
-        rule.min_discount ?? null, rule.max_discount ?? null,
+        chit.type === "AUCTION" ? chit.monthly_installment : rule.winner_pays_amount ?? null, chit.type === "AUCTION" ? chit.monthly_installment : rule.non_winner_pays_amount ?? null,
+        chit.type === "AUCTION" ? Number(chit.chit_value)*Number(chit.admin_commission_rate) : rule.min_discount ?? null, chit.type === "AUCTION" ? null : rule.max_discount ?? null,
         rule.commission_rate ?? chit.admin_commission_rate, rule.penalty_rate ?? chit.late_fee_rate]
     );
   }
