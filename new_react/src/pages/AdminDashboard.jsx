@@ -1,3 +1,4 @@
+import TestCalendar from "../components/TestCalendar";
 import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -105,6 +106,7 @@ function AdminDashboard() {
       </nav>
 
       <div className="glass-container">
+        <TestCalendar onAdvance={loadData} />
         {/* Header */}
         <div className="view-header">
           <div className="view-title-area">

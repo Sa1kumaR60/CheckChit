@@ -36,6 +36,7 @@ app.use("/uploads", (_req, res) => res.status(404).json({ message: "Not found" }
 app.use("/api/auth", authRoutes);
 app.use("/api/chits", chitRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/testing", require("./routes/chitCalendarRoutes"));
 app.use("/api/auctions", auctionRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/wallets", walletRoutes);

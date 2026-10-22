@@ -75,7 +75,7 @@ async function reviewReserveSettlement(connection, chit) {
   const errors = [];
   const duration = Number(chit.duration_months);
   if (!['ACTIVE', 'PAYMENT_COLLECTION', 'PAYOUT_PENDING'].includes(chit.status)) errors.push('This group is not open for settlement.');
-  if (!chit.end_date || new Date(chit.end_date) > new Date()) errors.push('The full chit duration must finish before final settlement.');
+  if (!chit.end_date || require('../services/chitCalendar').dateKey(chit.end_date) > await require('../services/chitCalendar').today(connection, chit.admin_id)) errors.push('The full chit duration must finish before final settlement.');
   if (settlements.length) errors.push('The final balance has already been transferred.');
   if (a.members.length !== duration || new Set(a.members.map(m => Number(m.assigned_month))).size !== duration ||
       a.members.some(m => Number(m.assigned_month) < 1 || Number(m.assigned_month) > duration)) errors.push('Member positions do not match the agreed schedule.');

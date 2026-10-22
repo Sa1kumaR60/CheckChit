@@ -11,11 +11,13 @@ function reminderStage(due, grace, now = new Date()) {
 }
 async function reminderForMember(c, chit, member, now, manual = false) {
   if (!['ACTIVE','PAYMENT_COLLECTION','AUCTION_RUNNING'].includes(chit.status)) return 0;
+  const finePolicy = await require('./installmentFines').policy(c, chit.chit_id);
+  if (require('./chitCalendar').enabled()) now = new Date(`${await require('./chitCalendar').today(c, chit.admin_id)}T12:00:00+05:30`);
   const [rules] = await c.query('SELECT * FROM chit_monthly_rules WHERE chit_id=?', [chit.chit_id]);
   const [payments] = await c.query('SELECT * FROM payments WHERE chit_id=? AND member_id=?', [chit.chit_id, member.member_id]);
   let sent = 0;
   for (let month = 1; month <= Number(chit.duration_months); month++) {
-    const due = getInstallmentDueDate(chit.start_date, month);
+    const due = finePolicy ? `${getInstallmentDueDate(chit.start_date, month).slice(0,7)}-15` : getInstallmentDueDate(chit.start_date, month);
     const stage = manual ? (due <= indiaDate(now) ? `MANUAL:${indiaDate(now)}` : null) : reminderStage(due, chit.grace_period_days, now);
     if (!stage) continue;
     const payment = payments.find(p => Number(p.installment_number) === month);

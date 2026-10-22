@@ -10,13 +10,14 @@ const paidStatuses = new Set(["PAID_ON_TIME", "LATE_PAYMENT"]);
 const payoutError = (message, status = 400) => Object.assign(new Error(message), { status });
 const sumMoney = (rows, field) => rows.reduce((sum, row) => sum + toPaise(row[field] || 0), 0);
 
-const isPayoutMonthStarted = (chit, month) => {
+const isPayoutMonthStarted = (chit, month, referenceDate) => {
   const start = new Date(chit.start_date);
   const payoutMonth = new Date(start.getFullYear(), start.getMonth() + month - 1, 1);
-  return payoutMonth <= new Date();
+  return payoutMonth <= new Date(`${referenceDate}T23:59:59`);
 };
 
 const getFixedPayoutOverview = async (connection, chit, { monthlyRules, members, payments }) => {
+  const referenceDate = await require("../services/chitCalendar").today(connection, chit.admin_id);
   const [released] = await connection.query(
     "SELECT * FROM fixed_chit_payouts WHERE chit_id = ? ORDER BY installment_number",
     [chit.chit_id]
@@ -67,7 +68,7 @@ const getFixedPayoutOverview = async (connection, chit, { monthlyRules, members,
     else if (!RELEASE_STATUSES.has(chit.status)) status = "INACTIVE";
     else if (!commissionConfigured) status = "COMMISSION_NOT_CONFIGURED";
     else if (!recipient) status = "AWAITING_MEMBER";
-    else if (!isPayoutMonthStarted(chit, month)) status = "NOT_DUE";
+    else if (!isPayoutMonthStarted(chit, month, referenceDate)) status = "NOT_DUE";
     else if (countedMembers.length !== Number(chit.total_members) || (!reserveModel && paidMembers.size !== Number(chit.total_members))) status = "AWAITING_PAYMENT";
     else if (previousReleased !== month - 1) status = "AWAITING_PREVIOUS_PAYOUT";
     else if (amount <= 0) status = "NOT_CONFIGURED";

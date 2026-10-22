@@ -683,3 +683,12 @@ CREATE TABLE IF NOT EXISTS phone_verifications (
   sent_at DATETIME NULL,
   CONSTRAINT fk_phone_verification_user FOREIGN KEY (user_id) REFERENCES users(user_id)
 );
+
+-- Per-group fine settings and local-only admin business dates.
+CREATE TABLE IF NOT EXISTS admin_test_dates (
+  admin_id INT PRIMARY KEY, test_date DATE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS installment_fine_policies (
+  chit_id INT PRIMARY KEY, policy_json JSON NOT NULL,
+  CONSTRAINT fk_installment_fines_chit FOREIGN KEY(chit_id) REFERENCES chits(chit_id) ON DELETE CASCADE
+);

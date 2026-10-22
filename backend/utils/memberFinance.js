@@ -1,3 +1,5 @@
+const Calendar = require("../services/chitCalendar");
+const Fines = require("../services/installmentFines");
 const { getInstallmentState, isSettledPayment } = require("./installmentEligibility");
 const { DEFAULT_DEFAULTER_MONTHS, roundCurrency } = require("./chitCalculations");
 const { getFixedChitInstallmentAmount } = require("./fixedChit");
@@ -27,7 +29,18 @@ const getPendingDuesAmount = ({ chit, monthlyRules, assignedMonth, unpaidInstall
   );
 };
 
+const fineDetails = (chit, unpaidInstallments, monthlyRules, assignedMonth, referenceDate, policy) => {
+  const obligations = unpaidInstallments.map(month => {
+    const principal = getPendingDuesAmount({ chit, monthlyRules, assignedMonth, unpaidInstallments: [month] });
+    const fine = Fines.calculate(chit, month, referenceDate, principal, policy).lateFee;
+    return { installment_number: month, principal, fine, total: roundCurrency(principal + fine) };
+  });
+  return { obligations, effectiveDate: referenceDate, pendingFines: roundCurrency(obligations.reduce((n,o)=>n+o.fine,0)) };
+};
+
 const getMemberFinancialSummary = async (db, chit, memberId, referenceDate) => {
+  referenceDate ||= await Calendar.today(db, chit.admin_id);
+  const policy = await Fines.policy(db, chit.chit_id);
   const [payments] = await db.query(
     `
       SELECT installment_number, payment_status, late_fee, amount_paid, amount_due, paid_at
@@ -58,6 +71,7 @@ const getMemberFinancialSummary = async (db, chit, memberId, referenceDate) => {
     assignedMonth: membership?.assigned_month,
     unpaidInstallments,
   });
+  const details = fineDetails(chit, unpaidInstallments, monthlyRules, membership?.assigned_month, referenceDate, policy);
   const unpaidCount = unpaidInstallments.length;
 
   return {
@@ -68,13 +82,17 @@ const getMemberFinancialSummary = async (db, chit, memberId, referenceDate) => {
     onTimeCount,
     latePaymentCount,
     unpaidCount,
-    pendingDues,
+    ...details,
+    pendingPrincipal: pendingDues,
+    pendingDues: roundCurrency(pendingDues + details.pendingFines),
     penaltyTotal,
-    isDefaulter: unpaidCount >= DEFAULT_DEFAULTER_MONTHS,
+    isDefaulter: unpaidInstallments.filter(month => { const start = Calendar.dateKey(chit.start_date).split('-').map(Number); const current = referenceDate.split('-').map(Number); return start[0]*12+start[1]+month-1 < current[0]*12+current[1]; }).length >= DEFAULT_DEFAULTER_MONTHS,
   };
 };
 
 const getChitFinancialOverview = async (db, chit, members, referenceDate) => {
+  referenceDate ||= await Calendar.today(db, chit.admin_id);
+  const policy = await Fines.policy(db, chit.chit_id);
   const [allPayments] = await db.query(
     `
       SELECT member_id, installment_number, payment_status, late_fee, amount_paid, amount_due, paid_at
@@ -108,6 +126,7 @@ const getChitFinancialOverview = async (db, chit, members, referenceDate) => {
       assignedMonth: member.assigned_month,
       unpaidInstallments,
     });
+    const details = fineDetails(chit, unpaidInstallments, monthlyRules, member.assigned_month, referenceDate, policy);
     const unpaidCount = unpaidInstallments.length;
 
     return {
@@ -120,9 +139,11 @@ const getChitFinancialOverview = async (db, chit, members, referenceDate) => {
         onTimeCount,
         latePaymentCount,
         unpaidCount,
-        pendingDues,
+        ...details,
+        pendingPrincipal: pendingDues,
+        pendingDues: roundCurrency(pendingDues + details.pendingFines),
         penaltyTotal,
-        isDefaulter: unpaidCount >= DEFAULT_DEFAULTER_MONTHS,
+        isDefaulter: unpaidInstallments.filter(month => { const start = Calendar.dateKey(chit.start_date).split('-').map(Number); const current = referenceDate.split('-').map(Number); return start[0]*12+start[1]+month-1 < current[0]*12+current[1]; }).length >= DEFAULT_DEFAULTER_MONTHS,
       }
     };
   });

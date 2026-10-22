@@ -1,12 +1,12 @@
 const db = require("../db");
 const { getMemberFinancialSummary, getChitFinancialOverview } = require("../utils/memberFinance");
-const { calculateLateFee, getInstallmentDueDate } = require("../utils/chitCalculations");
+const { getInstallmentDueDate } = require("../utils/chitCalculations");
 const { upsertMonthlyPool } = require("../utils/monthlyPools");
 const { recordAuditLog } = require("../utils/auditLog");
 const { getFixedChitInstallmentAmount } = require("../utils/fixedChit");
 const { syncFixedChitSettlement } = require("../utils/fixedChitSettlement");
 
-const { getPaymentDate, assertPayableInstallment } = require("../utils/installmentEligibility");
+const { assertPayableInstallment } = require("../utils/installmentEligibility");
 
 const dbPromise = db.promise();
 
@@ -16,7 +16,7 @@ const makePayment = async (req, res) => {
   try {
     const memberId = req.user?.id;
     const { chit_id, installment_number, notes = "" } = req.body;
-    const payment_date = getPaymentDate();
+    let payment_date;
     const installmentNumber = Number(installment_number);
 
     if (!memberId) {
@@ -83,18 +83,18 @@ const makePayment = async (req, res) => {
       return res.status(400).json({ message: "No payable installment amount is configured for this month." });
     }
 
-    const dueDate = getInstallmentDueDate(chit.start_date, installmentNumber);
-    const paymentBreakdown = calculateLateFee({
-      amountDue,
-      dueDate,
-      paidAt: payment_date,
-      lateFeeRate: chit.late_fee_rate,
-    });
-
     const connection = await dbPromise.getConnection();
     await connection.beginTransaction();
 
     try {
+      // The calendar and payments lock the same admin first, then the group.
+      await connection.query("SELECT user_id FROM users WHERE user_id=? FOR UPDATE", [chit.admin_id]);
+      payment_date = await require('../services/chitCalendar').today(connection, chit.admin_id);
+      const finePolicy = await require('../services/installmentFines').policy(connection, chit_id);
+      const dueDate = finePolicy
+        ? `${getInstallmentDueDate(chit.start_date, installmentNumber).slice(0,7)}-15`
+        : getInstallmentDueDate(chit.start_date, installmentNumber);
+      const paymentBreakdown = require('../services/installmentFines').calculate(chit, installmentNumber, payment_date, amountDue, finePolicy);
       const [[lockedChit]] = await connection.query("SELECT * FROM chits WHERE chit_id = ? FOR UPDATE", [chit_id]);
       if (!lockedChit || !payableChitStatuses.has(lockedChit.status)) {
         throw new Error("This chit group is not accepting payments now.");
@@ -202,9 +202,9 @@ const makePayment = async (req, res) => {
             chit_id,
             memberId,
             installmentNumber,
-            chit.late_fee_rate,
+            finePolicy ? 0 : chit.late_fee_rate,
             paymentBreakdown.lateFee,
-            "Late payment fee applied",
+            finePolicy ? "Configured block/monthly fine applied" : "Late payment fee applied",
           ]
         );
       }
@@ -380,6 +380,8 @@ const getPaymentStatus = async (req, res) => {
         return {
           installment_number: installmentNumber,
           amount_due: amountDue,
+          fine: summary.obligations.find(o => o.installment_number === installmentNumber)?.fine || 0,
+          total_payable: summary.obligations.find(o => o.installment_number === installmentNumber)?.total || amountDue,
           is_post_availing:
             chit.type === "FIXED" &&
             Number(membership.assigned_month || 0) > 0 &&

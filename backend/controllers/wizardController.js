@@ -53,11 +53,14 @@ const audit = (connection, req, chitId, actionType, details) => recordAuditLog(c
 
 const createWizardChit = (req, res) => transact(req, res, async (connection) => {
   const configuration = normalizeWizardConfiguration(req.body);
+  const finePolicy = req.body.fine_policy;
+  if (finePolicy !== undefined) require("../services/installmentFines").validate(finePolicy);
   const columns = Object.keys(configuration);
   const [result] = await connection.query(
     `INSERT INTO chits (admin_id, status, ${columns.join(", ")}) VALUES (?, 'DRAFT', ${columns.map(() => "?").join(", ")})`,
     [req.user.id, ...Object.values(configuration)]
   );
+  if (finePolicy !== undefined) await require("../services/installmentFines").save(connection, result.insertId, finePolicy);
   const chatName = String(req.body.chat_name || configuration.group_name.slice(0, 120)).trim();
   if (!chatName || chatName.length > 120) fail('Chat name must contain 1 to 120 characters.');
   await connection.query('INSERT INTO chat_rooms (chit_id,name) VALUES (?,?)', [result.insertId, chatName]);
@@ -79,6 +82,7 @@ const updateWizardChit = (req, res) => transact(req, res, async (connection) => 
     `UPDATE chits SET ${Object.keys(configuration).map((column) => `${column} = ?`).join(", ")}, status = 'DRAFT' WHERE chit_id = ?`,
     [...Object.values(configuration), chit.chit_id]
   );
+  if (req.body.fine_policy !== undefined) await require("../services/installmentFines").save(connection, chit.chit_id, req.body.fine_policy);
   // Any changed inputs invalidate the previous preview; the next wizard step saves fresh rules.
   await connection.query("DELETE FROM chit_monthly_rules WHERE chit_id = ?", [chit.chit_id]);
   if (Number(chit.total_members) !== configuration.total_members || chit.type !== configuration.type) {

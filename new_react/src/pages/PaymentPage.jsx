@@ -26,7 +26,7 @@ function PaymentPage() {
   const selectedInstallment = paymentStatus?.installment_schedule?.find(
     (item) => Number(item.installment_number) === Number(form.installment_number)
   );
-  const selectedInstallmentAmount = Number(selectedInstallment?.amount_due || 0);
+  const selectedInstallmentAmount = Number(selectedInstallment?.total_payable || selectedInstallment?.amount_due || 0);
   const unpaidInstallments = paymentStatus?.summary?.unpaidInstallments || [];
   const hasNoRemainingDues = role === "MEMBER" && paymentStatus && unpaidInstallments.length === 0;
 
@@ -300,7 +300,7 @@ function PaymentPage() {
                         <p style={{ fontSize: "0.85rem" }}>
                           Amount for selected month: <strong>â‚¹{selectedInstallmentAmount.toLocaleString("en-IN")}</strong>
                           {selectedInstallment?.is_post_availing ? " (post-availing installment)." : "."}
-                          {" "}The payment date is recorded automatically. The group’s configured late fee applies when overdue. Pay the oldest unpaid month first.
+                          {" "}The payment date is recorded automatically. The total includes the applicable fine. Pay the oldest unpaid month first.
                         </p>
                       </div>
 
@@ -411,6 +411,7 @@ function PaymentPage() {
                 {/* Financial Summary */}
                 <div className="glass-card">
                   <h2 className="mb-4">Personal Financial Overview</h2>
+                  <p>Calculation date: {paymentStatus.summary.effectiveDate}. Outstanding fines (INR): {Number(paymentStatus.summary.pendingFines || 0).toLocaleString("en-IN")}</p>
                   <div className="calculator-preview">
                     <div className="preview-row">
                       <span>On-Time Payments:</span>

@@ -59,12 +59,18 @@ const cleanupExpiredResetTokens = async () => {
   }
 };
 
-const generateMonthlyReports = async () => {
-  const [chits] = await dbPromise.query("SELECT * FROM chits WHERE status != 'CANCELLED'");
+const generateMonthlyReports = async (connection = dbPromise, adminId = null) => {
+  const [chits] = await connection.query("SELECT * FROM chits WHERE status IN ('ACTIVE','PAYMENT_COLLECTION','AUCTION_RUNNING','PAYOUT_PENDING','COMPLETED','CLOSED')" + (adminId ? ' AND admin_id=?' : ''), adminId ? [adminId] : []);
   
   for (const chit of chits) {
-    const previousMonth = new Date().getMonth() || 12; // 1-12
-    const [[pool]] = await dbPromise.query(
+    const calendar = require('./chitCalendar');
+    const date = await calendar.today(connection, chit.admin_id);
+    if (!date.endsWith('-01')) continue;
+    const [year, month] = date.split('-').map(Number);
+    const [startYear, startMonth] = calendar.dateKey(chit.start_date).split('-').map(Number);
+    const previousMonth = (year - startYear) * 12 + month - startMonth;
+    if (previousMonth < 1 || previousMonth > Number(chit.duration_months)) continue;
+    const [[pool]] = await connection.query(
       `
         SELECT
           pool_amount,
@@ -79,7 +85,7 @@ const generateMonthlyReports = async () => {
     const paidCount = Number(pool?.paid_member_count || 0);
     const unpaidCount = Math.max(0, Number(chit.total_members || 0) - paidCount);
     
-    await dbPromise.query(
+    await connection.query(
       `INSERT INTO monthly_reports (chit_id, month_number, collected_amount, pending_amount, paid_count, unpaid_count) 
        VALUES (?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
@@ -100,5 +106,5 @@ const generateMonthlyReports = async () => {
 };
 
 module.exports = {
-  initCronJobs
+  initCronJobs, generateMonthlyReports
 };

@@ -1,3 +1,4 @@
+import FinePolicyEditor from "../components/FinePolicyEditor";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import MemberVerificationLookup from "../components/MemberVerificationLookup";
@@ -33,8 +34,9 @@ function CreateChit() {
     start_date: new Date().toISOString().split("T")[0],
     duration_months: "10",
     total_members: "10",
-    monthly_due_date: 5,
-    grace_period_days: 5,
+    monthly_due_date: 15,
+    fine_policy: { blocks: [{days:5,amount:100},{days:5,amount:200},{days:6,amount:300}], monthly_amount:500 },
+    grace_period_days: 0,
     description: "",
     admin_commission_rate: 0.05,
     admin_commission_type: "PERCENTAGE",
@@ -575,7 +577,7 @@ function CreateChit() {
               )}
 
               {form.type === "FIXED" && form.chit_format === "CF1" && (
-                <div className="grid-3" style={{ gap: "1rem", marginTop: "1rem" }}>
+              <div className="grid-3" style={{ gap: "1rem", marginTop: "1rem" }}>
                   <div className="form-group">
                     <label className="form-label">Starting Payout After Commission (₹)</label>
                     <input
@@ -656,6 +658,7 @@ function CreateChit() {
                 </div>
               )}
 
+              <FinePolicyEditor value={form.fine_policy} onChange={fine_policy=>setForm(current=>({...current,fine_policy}))} />
               <div className="grid-3" style={{ gap: "1rem", marginTop: "1rem" }}>
                 <div className="form-group">
                   <label className="form-label">Start Date</label>
@@ -671,7 +674,7 @@ function CreateChit() {
                 <div className="form-group">
                   <label className="form-label">Monthly Due Date (1-28)</label>
                   <input
-                    name="monthly_due_date"
+                    name="monthly_due_date" readOnly
                     type="number"
                     min="1" max="28"
                     className="form-input"
@@ -683,7 +686,7 @@ function CreateChit() {
                 <div className="form-group">
                   <label className="form-label">Grace Period (Days)</label>
                   <input
-                    name="grace_period_days"
+                    name="grace_period_days" readOnly
                     type="number"
                     min="0" max="15"
                     className="form-input"

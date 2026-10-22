@@ -1,0 +1,10 @@
+const router=require('express').Router();
+const {authMiddleware,requireRole}=require('../middleware/authMiddleware');
+const db=require('../db');
+const C=require('../services/chitCalendar');
+router.use(authMiddleware,requireRole('ADMIN'));
+router.get('/date',async(req,res)=>{try{const sql=db.promise();let initialized=false;if(C.enabled()){const [[row]]=await sql.query('SELECT admin_id FROM admin_test_dates WHERE admin_id=?',[req.user.id]);initialized=Boolean(row);}res.json({enabled:C.enabled(),initialized,date:await C.today(sql,req.user.id)});}catch(e){res.status(500).json({message:e.message});}});
+const mutate=fn=>async(req,res)=>{let c;try{if(!C.enabled())return res.status(403).json({message:'Testing calendar is disabled.'});c=await db.promise().getConnection();await c.beginTransaction();const date=await fn(c,req);await c.commit();res.json({enabled:true,initialized:true,date});}catch(e){if(c)await c.rollback();res.status(e.status||500).json({message:e.message});}finally{c?.release();}};
+router.post('/start',mutate(async(c,req)=>{await c.query('SELECT user_id FROM users WHERE user_id=? FOR UPDATE',[req.user.id]);await c.query('INSERT IGNORE INTO admin_test_dates(admin_id,test_date) VALUES(?,?)',[req.user.id,await C.today(c,req.user.id)]);return C.today(c,req.user.id);}));
+router.post('/next-day',mutate((c,req)=>C.advance(c,req.user.id,req.body.expected_date)));
+module.exports=router;
