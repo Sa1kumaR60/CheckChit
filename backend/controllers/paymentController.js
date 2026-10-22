@@ -216,6 +216,7 @@ const makePayment = async (req, res) => {
 
       await upsertMonthlyPool(connection, lockedChit, installmentNumber);
       await require('../services/payoutDeductions').repay(connection,lockedChit);
+      await require('../services/fixedPayoutAccounts').repay(connection,lockedChit);
 
       const summary = await getMemberFinancialSummary(connection, lockedChit, memberId);
       await connection.query(

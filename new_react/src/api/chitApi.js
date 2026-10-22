@@ -13,9 +13,10 @@ export const getChitDetails = async (chitId) => {
   return response.data;
 };
 
-export const releasePayout = async (chitId, installmentNumber) => {
+export const previewFixedPayout = async (chitId, installmentNumber) => (await api.get(`/chits/${chitId}/payouts/${installmentNumber}/preview`)).data;
+export const releasePayout = async (chitId, installmentNumber, preview_token) => {
   const confirmation=await confirmSensitiveAction();
-  const response = await api.post(`/chits/${chitId}/payouts/${installmentNumber}/release`, {}, {headers:{'X-Action-Confirmation':confirmation}});
+  const response = await api.post(`/chits/${chitId}/payouts/${installmentNumber}/release`, {preview_token}, {headers:{'X-Action-Confirmation':confirmation}});
   return response.data;
 };
 

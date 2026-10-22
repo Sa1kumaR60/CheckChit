@@ -73,7 +73,7 @@ const getMemberFinancialSummary = async (db, chit, memberId, referenceDate) => {
     unpaidInstallments,
   });
   const details = fineDetails(chit, unpaidInstallments, monthlyRules, membership?.assigned_month, referenceDate, policy);
-  if (chit.type === 'AUCTION') {
+  if (['AUCTION','FIXED'].includes(chit.type)) {
     details.obligations = Deductions.subtract(details.obligations, await Deductions.totals(db,chit.chit_id,memberId));
     pendingDues = roundCurrency(details.obligations.reduce((n,o)=>n+o.principal,0));
     details.pendingFines = roundCurrency(details.obligations.reduce((n,o)=>n+o.fine,0));
@@ -98,11 +98,10 @@ const getMemberFinancialSummary = async (db, chit, memberId, referenceDate) => {
 
 const getChitFinancialOverview = async (db, chit, members, referenceDate) => {
   referenceDate ||= await Calendar.today(db, chit.admin_id);
-  if (chit.type === 'AUCTION') {
-    const result = [];
-    for (const member of members) result.push({...member,summary:await getMemberFinancialSummary(db,chit,member.member_id||member.user_id,referenceDate)});
-    return result;
-  }
+  const [offsets] = await db.query(`SELECT member_id,installment_number,SUM(principal) principal,SUM(fine) fine FROM (
+    SELECT member_id,installment_number,principal,fine FROM payout_deductions WHERE chit_id=?
+    UNION ALL SELECT member_id,installment_number,principal,fine FROM fixed_payout_deductions WHERE chit_id=?
+  ) offsets GROUP BY member_id,installment_number`,[chit.chit_id,chit.chit_id]);
   const policy = await Fines.policy(db, chit.chit_id);
   const [allPayments] = await db.query(
     `
@@ -138,6 +137,9 @@ const getChitFinancialOverview = async (db, chit, members, referenceDate) => {
       unpaidInstallments,
     });
     const details = fineDetails(chit, unpaidInstallments, monthlyRules, member.assigned_month, referenceDate, policy);
+    details.obligations = Deductions.subtract(details.obligations,offsets.filter(o=>Number(o.member_id)===Number(memberId)));
+    pendingDues = roundCurrency(details.obligations.reduce((n,o)=>n+o.principal,0));
+    details.pendingFines = roundCurrency(details.obligations.reduce((n,o)=>n+o.fine,0));
     const unpaidCount = unpaidInstallments.length;
 
     return {

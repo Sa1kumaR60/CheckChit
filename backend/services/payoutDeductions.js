@@ -1,7 +1,7 @@
 const {money,rupees,monthDate} = require('./monthlyRules');
 const settled = "'PAID_ON_TIME','PAID_EARLY','LATE_PAYMENT'";
 async function totals(db,chitId,memberId) {
- const [rows] = await db.query(`SELECT installment_number,SUM(principal) principal,SUM(fine) fine FROM payout_deductions WHERE chit_id=? AND member_id=? GROUP BY installment_number`,[chitId,memberId]);
+ const [rows] = await db.query(`SELECT installment_number,SUM(principal) principal,SUM(fine) fine FROM (SELECT installment_number,principal,fine FROM payout_deductions WHERE chit_id=? AND member_id=? UNION ALL SELECT installment_number,principal,fine FROM fixed_payout_deductions WHERE chit_id=? AND member_id=?) offsets GROUP BY installment_number`,[chitId,memberId,chitId,memberId]);
  return rows;
 }
 function subtract(obligations,rows) {
@@ -23,13 +23,17 @@ function plan(obligations,prize) {
  return {deductions,net_payout:rupees(remaining),withheld:rupees(money(prize)-remaining),remaining_dues:rupees(obligations.reduce((n,o)=>n+money(o.total),0)-money(prize)+remaining)};
 }
 async function apply(db,chit,auctionId,memberId,preview,date) {
+ const fixed=chit.type==='FIXED';
+ const table=fixed?'fixed_payout_deductions':'payout_deductions';
+ const source=fixed?'payout_id':'auction_id';
+ const finePolicy=await require('./installmentFines').policy(db,chit.chit_id);
  for(const d of preview.deductions) {
-  await db.query('INSERT INTO payout_deductions(auction_id,chit_id,member_id,installment_number,principal,fine) VALUES(?,?,?,?,?,?)',[auctionId,chit.chit_id,memberId,d.installment_number,d.principal,d.fine]);
+  await db.query(`INSERT INTO ${table}(${source},chit_id,member_id,installment_number,principal,fine) VALUES(?,?,?,?,?,?)`,[auctionId,chit.chit_id,memberId,d.installment_number,d.principal,d.fine]);
   if(!d.cleared) continue;
   const principal=rupees(money(d.principal)+money(d.offset_principal||0));
   const fine=rupees(money(d.fine)+money(d.offset_fine||0));
   const [payment]=await db.query(`INSERT INTO payments(chit_id,member_id,installment_number,due_date,paid_at,amount_due,late_fee,amount_paid,payment_mode,payment_status,notes)
-   VALUES(?,?,?,?,?,?,?,?, 'PAYOUT_OFFSET',?,?)`,[chit.chit_id,memberId,d.installment_number,monthDate(chit.start_date,d.installment_number,15),date,principal,fine,rupees(money(principal)+money(fine)),fine>0?'LATE_PAYMENT':'PAID_ON_TIME',`Settled from auction ${auctionId}; no existing wallet balance debited`]);
+   VALUES(?,?,?,?,?,?,?,?, 'PAYOUT_OFFSET',?,?)`,[chit.chit_id,memberId,d.installment_number,monthDate(chit.start_date,d.installment_number,15),date,principal,fine,rupees(money(principal)+money(fine)),require('./installmentFines').calculate(chit,d.installment_number,date,principal,finePolicy).paymentStatus,`Settled from ${fixed?'fixed payout':'auction'} ${auctionId}; no existing wallet balance debited`]);
   if(fine>0)await db.query("INSERT INTO penalties(payment_id,chit_id,member_id,installment_number,penalty_type,rate_applied,amount,reason,status) VALUES(?,?,?,?,'LATE_FEE',0,?,'Fine settled from prize','APPLIED')",[payment.insertId,chit.chit_id,memberId,d.installment_number,fine]);
  }
 }

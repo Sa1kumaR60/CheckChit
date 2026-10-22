@@ -22,6 +22,9 @@ const getFixedPayoutOverview = async (connection, chit, { monthlyRules, members,
     "SELECT * FROM fixed_chit_payouts WHERE chit_id = ? ORDER BY installment_number",
     [chit.chit_id]
   );
+  const accounts = require('../services/fixedPayoutAccounts');
+  const extra = await accounts.adjustments(connection,chit.chit_id);
+  const [receipts] = await connection.query('SELECT r.* FROM fixed_payout_receipts r JOIN fixed_chit_payouts p ON p.payout_id=r.payout_id WHERE p.chit_id=?',[chit.chit_id]);
   const isCf2 = chit.chit_format === "CF2";
   const reserveModel = isReserveChit(chit);
   const monthlyCommission = chit.commission_model === "MONTHLY_DEDUCTED";
@@ -52,7 +55,7 @@ const getFixedPayoutOverview = async (connection, chit, { monthlyRules, members,
     const collectedPaise = sumMoney(validPayments.filter((payment) => Number(payment.installment_number) === month), "amount_paid");
     // Payments for future installments cannot fund an earlier month's payout.
     const availablePaise = sumMoney(validPayments.filter((payment) => Number(payment.installment_number) <= month), "amount_paid") -
-      totalReleasedPaise - commissionCollectedPaise;
+      totalReleasedPaise - commissionCollectedPaise + toPaise(extra.partial) + toPaise(extra.funding);
     const breakdown = getPayoutBreakdown(chit, monthlyRules, month);
     const actualCommission = payout
       ? fromPaise(sumMoney(commissions.filter((row) => Number(row.pool_id) === Number(payout.pool_id)), "amount")) : 0;
@@ -74,7 +77,12 @@ const getFixedPayoutOverview = async (connection, chit, { monthlyRules, members,
     else if (amount <= 0) status = "NOT_CONFIGURED";
     else if (availablePaise < toPaise(totalFundsRequired)) status = "INSUFFICIENT_FUNDS";
 
+    const receiptRow = receipts.find(r=>Number(r.payout_id)===Number(payout?.payout_id));
+    const receipt = receiptRow ? (typeof receiptRow.receipt_json==='string'?JSON.parse(receiptRow.receipt_json):receiptRow.receipt_json) : null;
     return {
+      net_payout: receipt?.net_payout ?? (payout ? amount : null),
+      withheld: receipt?.withheld ?? 0,
+      can_review: !payout && RELEASE_STATUSES.has(chit.status) && commissionConfigured && !!recipient && isPayoutMonthStarted(chit,month,referenceDate) && countedMembers.length===Number(chit.total_members) && previousReleased===month-1 && amount>0,
       month_number: month,
       member_id: payout?.member_id || recipient?.member_id || null,
       member_name: members.find((member) => Number(member.member_id) === Number(payout?.member_id))?.name || recipient?.name || null,
@@ -101,7 +109,7 @@ const getFixedPayoutOverview = async (connection, chit, { monthlyRules, members,
     released_count: released.length,
     pending_count: schedule.filter((row) => row.status !== "RELEASED").length,
     total_released: fromPaise(totalReleasedPaise),
-    available_balance: fromPaise(totalCollectedPaise - totalReleasedPaise - commissionCollectedPaise - finalTransfer),
+    available_balance: fromPaise(totalCollectedPaise + toPaise(extra.partial) + toPaise(extra.funding) - totalReleasedPaise - commissionCollectedPaise - finalTransfer),
     final_balance_transferred: fromPaise(finalTransfer),
     penalties_collected: fromPaise(penaltiesCollectedPaise),
     commission_model: chit.commission_model || "LEGACY",
@@ -117,7 +125,15 @@ const getFixedPayoutOverview = async (connection, chit, { monthlyRules, members,
 };
 
 // The controller owns the transaction; the chit lock serializes payments and releases.
-const releaseFixedPayout = async (connection, { chitId, installmentNumber, adminId }) => {
+const releaseFixedPayout = async (connection, { chitId, installmentNumber, adminId, reviewToken, previewOnly=false }) => {
+  let settlement;
+  if (previewOnly || reviewToken !== undefined) {
+    settlement = await require('../services/fixedPayoutAccounts').preview(connection,{chitId,installmentNumber,adminId});
+    if (previewOnly) return settlement;
+    if (process.env.NODE_ENV === 'production') throw payoutError('Live payout transfers are not configured.');
+    if (reviewToken !== settlement.preview_token) throw payoutError('Payout figures changed. Review the latest payout before confirming.',409);
+    if (!settlement.can_release) throw payoutError('Admin available wallet cannot cover the shortfall.');
+  }
   const month = Number(installmentNumber);
   if (!Number.isInteger(month) || month < 1) throw payoutError("Payout month must be a positive whole number.");
 
@@ -157,7 +173,7 @@ const releaseFixedPayout = async (connection, { chitId, installmentNumber, admin
       ? "This chit group has insufficient collected funds for the full member payout and the one-time admin commission. The member's fixed payout will not be reduced."
       : "This chit group has insufficient collected funds for the configured payout.",
   };
-  if (!scheduled.can_release) throw payoutError(blockedMessages[scheduled.status] || "This payout cannot be released yet.");
+  if (!settlement && !scheduled.can_release) throw payoutError(blockedMessages[scheduled.status] || "This payout cannot be released yet.");
 
   const { pool } = await upsertMonthlyPool(connection, chit, month);
   if (["LOCKED", "SETTLED", "CANCELLED"].includes(pool.status)) {
@@ -177,15 +193,17 @@ const releaseFixedPayout = async (connection, { chitId, installmentNumber, admin
      VALUES (?, ?, ?, ?, ?, ?)`,
     [chitId, month, scheduled.member_id, pool.pool_id, scheduled.payout_amount, adminId]
   );
-  await connection.query("UPDATE wallets SET balance = balance + ? WHERE wallet_id = ?", [scheduled.payout_amount, wallet.wallet_id]);
+  if (settlement) await require('../services/fixedPayoutAccounts').book(connection,chit,result.insertId,settlement);
+  const netAmount = settlement?.net_payout ?? scheduled.payout_amount;
+  await connection.query("UPDATE wallets SET balance = balance + ? WHERE wallet_id = ?", [netAmount, wallet.wallet_id]);
   await connection.query(
     `INSERT INTO transactions (wallet_id, amount, type, reference_id, reference_type, description)
      VALUES (?, ?, 'FIXED_PAYOUT', ?, 'CHIT', ?)`,
-    [wallet.wallet_id, scheduled.payout_amount, chitId, `${chit.chit_format} payout for ${chit.group_name}, Month ${month}`.slice(0, 255)]
+    [wallet.wallet_id, netAmount, chitId, `${chit.chit_format} payout for ${chit.group_name}, Month ${month}`.slice(0, 255)]
   );
   await connection.query(
     "UPDATE monthly_pools SET winner_payout = ?, commission_amount = ?, status = 'SETTLED', approved_by = ?, approved_at = NOW() WHERE pool_id = ?",
-    [scheduled.payout_amount, scheduled.commission_amount, adminId, pool.pool_id]
+    [netAmount, scheduled.commission_amount, adminId, pool.pool_id]
   );
   if (scheduled.commission_amount > 0) {
     await connection.query(
@@ -216,11 +234,12 @@ const releaseFixedPayout = async (connection, { chitId, installmentNumber, admin
     referenceType: "CHIT",
     referenceId: Number(chitId),
     details: { payout_id: result.insertId, installment_number: month, member_id: scheduled.member_id,
-      amount: scheduled.payout_amount, gross_payout_amount: scheduled.gross_payout_amount,
+      amount: netAmount, deductions: settlement?.deductions || [], admin_funding: settlement?.admin_funding || 0, gross_payout_amount: scheduled.gross_payout_amount,
       commission_amount: scheduled.commission_amount, chit_format: chit.chit_format },
   });
+  await require('../services/fixedPayoutAccounts').repay(connection,chit);
   const status = await syncFixedChitSettlement(connection, chit);
-  return { payout_id: result.insertId, member_id: scheduled.member_id, amount: scheduled.payout_amount,
+  return { payout_id: result.insertId, member_id: scheduled.member_id, amount: netAmount, configured_payout: scheduled.payout_amount, withheld: settlement?.withheld || 0,
     gross_payout_amount: scheduled.gross_payout_amount, commission_amount: scheduled.commission_amount,
     installment_number: month, chit_status: status };
 };

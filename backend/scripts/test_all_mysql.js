@@ -39,6 +39,8 @@ async function main() {
     await require('./run_migration_019').migrate(connection);
     await require('./run_migration_020').migrate(connection);
     await require('./run_migration_020').migrate(connection);
+    await require('./run_migration_021').migrate(connection);
+    await require('./run_migration_021').migrate(connection);
     const backend = path.join(__dirname, "..");
     const files = fs.readdirSync(path.join(backend, "tests"))
       .filter(file => file.endsWith(".test.js")).map(file => `tests/${file}`);

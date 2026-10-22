@@ -58,6 +58,8 @@ const syncFixedChitSettlement = async (connection, chit) => {
       toPaise(chit.admin_commission_amount) === commissions.reduce((sum, row) => sum + toPaise(row.amount), 0);
   }
 
+  const extra = await require('../services/fixedPayoutAccounts').adjustments(connection,chit.chit_id);
+  commissionSettled = commissionSettled && extra.funding === 0;
   const nextStatus = fullyPaid
     ? (fullyReleased && commissionSettled && !isReserveChit(chit) ? "COMPLETED" : "PAYOUT_PENDING")
     : (["COMPLETED", "PAYOUT_PENDING"].includes(chit.status) ? "ACTIVE" : chit.status);

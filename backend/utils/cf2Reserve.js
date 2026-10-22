@@ -13,7 +13,9 @@ async function loadReserveAccounts(connection, chit) {
   const [payments] = await connection.query('SELECT * FROM payments WHERE chit_id = ? ORDER BY payment_id', [chit.chit_id]);
   const [payouts] = await connection.query('SELECT * FROM fixed_chit_payouts WHERE chit_id = ? ORDER BY installment_number', [chit.chit_id]);
   const [commissions] = await connection.query('SELECT * FROM fixed_chit_commissions WHERE chit_id = ? ORDER BY commission_id', [chit.chit_id]);
-  return { members, rules, payments, payouts, commissions };
+  const [deductions] = await connection.query('SELECT * FROM fixed_payout_deductions WHERE chit_id=? ORDER BY id',[chit.chit_id]);
+  const [funding] = await connection.query('SELECT * FROM fixed_payout_funding WHERE chit_id=? ORDER BY payout_id',[chit.chit_id]);
+  return { members, rules, payments, payouts, commissions, deductions, funding };
 }
 
 // All mutations run inside the caller's transaction while its chit row is locked.
@@ -40,9 +42,11 @@ async function releaseReserveCommissions(connection, chit) {
   const fee = toPaise(chit.admin_commission_amount);
   if (!fee) return 0;
   const receipts = a.payments.filter(p => paid.has(p.payment_status));
-  const opening = sum(receipts.filter(p => Number(p.installment_number) < month), 'amount_paid') -
+  const openingPartial = (await require('../services/fixedPayoutAccounts').adjustments(connection,chit.chit_id,month-1)).partial;
+  const currentPartial = (await require('../services/fixedPayoutAccounts').adjustments(connection,chit.chit_id,month)).partial;
+  const opening = toPaise(openingPartial) + sum(receipts.filter(p => Number(p.installment_number) < month), 'amount_paid') -
     sum(a.payouts.filter(p => Number(p.installment_number) < month), 'amount') - sum(a.commissions, 'amount');
-  const cash = sum(receipts.filter(p => Number(p.installment_number) <= month), 'amount_paid') -
+  const cash = toPaise(currentPartial) + sum(receipts.filter(p => Number(p.installment_number) <= month), 'amount_paid') -
     sum(a.payouts, 'amount') - sum(a.commissions, 'amount');
   let projected = cash;
   let minimum = cash;
@@ -95,19 +99,26 @@ async function reviewReserveSettlement(connection, chit) {
   // Reconcile the wallet ledger by recipient as well as total; mismatched credits block closure.
   for (const payment of receipts) {
     const entries = transactions.filter(t => t.type === 'INSTALLMENT_PAYMENT' && t.reference_type === 'PAYMENT' && Number(t.reference_id) === Number(payment.payment_id));
-    if (entries.length !== 1 || Number(entries[0].user_id) !== Number(payment.member_id) || toPaise(entries[0].amount) !== toPaise(payment.amount_paid)) {
+    const offsets=a.deductions.filter(d=>Number(d.member_id)===Number(payment.member_id)&&Number(d.installment_number)===Number(payment.installment_number));
+    const cashPaid=toPaise(payment.amount_paid)-sum(offsets,'principal')-sum(offsets,'fine');
+    if (cashPaid<0 || (cashPaid===0 ? entries.length!==0 : entries.length!==1 || Number(entries[0].user_id)!==Number(payment.member_id) || toPaise(entries[0].amount)!==cashPaid)) {
       errors.push('Payment wallet transactions do not reconcile.'); break;
     }
   }
   const payoutEntries = transactions.filter(t => t.type === 'FIXED_PAYOUT' && t.reference_type === 'CHIT');
   if (payoutEntries.length !== a.payouts.length || a.payouts.some(p => {
     const entries = payoutEntries.filter(t => Number(t.user_id) === Number(p.member_id));
-    return entries.length !== 1 || toPaise(entries[0].amount) !== toPaise(p.amount);
+    const offsets=a.deductions.filter(d=>Number(d.payout_id)===Number(p.payout_id));
+    return entries.length !== 1 || toPaise(entries[0].amount) !== toPaise(p.amount)-sum(offsets,'principal')-sum(offsets,'fine');
   })) errors.push('Member payout wallet transactions do not reconcile.');
   const feeEntries = transactions.filter(t => t.type === 'COMMISSION' && t.reference_type === 'CHIT');
   if (feeEntries.length !== a.commissions.length || sum(feeEntries, 'amount') !== sum(a.commissions, 'amount') ||
       feeEntries.some(t => Number(t.user_id) !== Number(chit.admin_id))) errors.push('Commission wallet transactions do not reconcile.');
-  if (transactions.some(t => t.reference_type === 'CHIT' && !['FIXED_PAYOUT', 'COMMISSION'].includes(t.type)) && !settlements.length) errors.push('Other group transactions require reconciliation before closing.');
+  const advances=transactions.filter(t=>t.reference_type==='CHIT'&&t.type==='MANUAL_ADJUSTMENT');
+  const repayments=transactions.filter(t=>t.reference_type==='CHIT'&&t.type==='REFUND');
+  if(sum(advances,'amount')!==sum(a.funding,'amount') || sum(repayments,'amount')!==sum(a.funding,'repaid') || [...advances,...repayments].some(t=>Number(t.user_id)!==Number(chit.admin_id))) errors.push('Admin funding wallet transactions do not reconcile.');
+  if(sum(a.funding,'amount')!==sum(a.funding,'repaid')) errors.push('Repay the admin-funded shortfall before closing.');
+  if (transactions.some(t => t.reference_type === 'CHIT' && !['FIXED_PAYOUT', 'COMMISSION', 'MANUAL_ADJUSTMENT', 'REFUND'].includes(t.type)) && !settlements.length) errors.push('Other group transactions require reconciliation before closing.');
   const reserve = sum(receipts, 'amount_paid') - sum(a.payouts, 'amount') - sum(a.commissions, 'amount');
   const pending = Math.max(0, duration * fee - sum(a.commissions, 'amount'));
   if (reserve < pending) errors.push('Collected funds cannot cover the outstanding monthly commissions.');
