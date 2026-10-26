@@ -39,3 +39,29 @@ The local application already received these migrations during recovery.
 
 Simulated wallet settlement and simulated KYC do not establish real bank transfer
 or provider readiness. This review does not approve real-money operation.
+
+## Master conflict resolution
+
+Integrated master commit `50f15d2` into the recovery branch for PR #2. Master
+remains unchanged until the pull request is approved and merged.
+
+Compared all 34 conflicted paths with master and the restored `e3800be`
+baseline. Eight core financial/controller files on master were byte-identical
+to that baseline. For the other files, reviewed the overlapping changes by
+domain: verified KYC and fixed-chit logic remain, with the later privacy,
+avatar lifecycle, invitation history, password confirmation, daily calendar,
+ordered installments and reviewed auction/fixed payouts retained. Master's
+validation workflow, KYC setup documentation and environment examples were
+also retained. A duplicate payment-validation block introduced by the automatic
+merge was removed because the stricter oldest-first validation already exists.
+
+The restored dedicated KYC HTTP test now uses the current contract: invitation
+acceptance retries remain successful without duplicate memberships, cancelled
+invitations stay in history, sensitive payouts require password confirmation and
+a fresh preview, and test months follow the configured payout/settlement dates.
+These are disposable fixture/test updates; no application rules were weakened.
+
+Post-resolution validation: 163 backend checks passed, zero failed, one optional
+avatar-MySQL check skipped; all 21 dedicated KYC integration checks passed;
+frontend lint and production build passed. The application source otherwise
+matches the previously verified recovery checkpoint.
