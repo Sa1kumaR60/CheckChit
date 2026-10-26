@@ -79,6 +79,8 @@ async function fromAudit(connection, audit, auditId) {
     const statuses={CHIT_ACTIVATED:'Group activated',CHIT_COMPLETED:'All scheduled payouts completed',CF2_REVIEWED_AND_CLOSED:'Group settlement completed',AUCTION_STARTED:'Auction started',AUCTION_CLOSED:'Auction completed',GROUP_COMMISSION_CONFIGURED:'Organizer commission configured'};
     if (chit) await groupNotify(connection, { chit, type: 'GROUP_UPDATE', key, payload: { ...payload, status: statuses[actionType] }, actorId: userId, system: true });
   } else if (actionType === 'PAYMENT_RECEIVED') {
+    // Settlement totals may include dues already withheld from a payout.
+    payload.amount = d.wallet_debit ?? d.amount_paid;
     for (const id of new Set([userId, chit.admin_id])) await notify(connection, { userId: id, type: 'PAYMENT', key, payload, chitId, actorId: userId, url: '/wallet', sms: true, critical: true });
   } else if (actionType === 'DIVIDEND_DISTRIBUTED') {
     const [recipients]=await connection.query("SELECT w.user_id,t.amount FROM transactions t JOIN wallets w USING(wallet_id) WHERE t.reference_type='AUCTION' AND t.reference_id=? AND t.type='DIVIDEND'",[referenceId]);

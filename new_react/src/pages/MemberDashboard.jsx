@@ -190,12 +190,12 @@ function MemberDashboard() {
               </div>
 
               <div className="stat-card warning">
-                <span className="stat-label">Penalties Applied</span>
+                <span className="stat-label">Penalties Already Paid</span>
                 <span className="stat-value" style={{ color: "var(--warning)" }}>
                   ₹{Number(dashboard.totals.penaltyTotal).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                 </span>
                 <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
-                  Late fees & defaults
+                  Previously settled late fees
                 </span>
               </div>
             </div>
@@ -310,7 +310,7 @@ function MemberDashboard() {
                           <th>{t("Total Value")}</th>
                           <th>{t("Installment")}</th>
                           <th>Pending Dues</th>
-                          <th>Late Fees</th>
+                          <th>Late Fees Paid</th>
                           <th className="text-right">Actions</th>
                         </tr>
                       </thead>

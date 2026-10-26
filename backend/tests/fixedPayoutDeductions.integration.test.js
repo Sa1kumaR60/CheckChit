@@ -31,6 +31,11 @@ test('reviewed fixed payouts deduct dues without changing configured financial m
  try{
   await t.test('CF1 monthly commission stays fixed; partial dues and funding repay exactly once',async()=>{
    const f=await fixture(),p=await preview(f);
+   const dashboard={status(n){this.code=n;return this;},json(b){this.body=b;return this;}};
+   await require('../controllers/dashboardController').getAdminDashboard({user:f.owner},dashboard);
+   assert.equal(dashboard.code,200,JSON.stringify(dashboard.body));
+   assert.equal(Number(dashboard.body.chits[0].pending_installments),1000,'dues exist before any monthly pool is created');
+   assert.equal(Number(dashboard.body.chits[0].monthly_due_date),15);assert.equal(dashboard.body.chits[0].block_fines,true);
    assert.equal(p.configured_payout,900);assert.equal(p.commission,100);assert.equal(p.withheld,900);assert.equal(p.remaining_dues,100);assert.equal(p.admin_funding,100);
    const results=await Promise.allSettled([release(f,p),release(f,p)]);assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
    assert.equal(await balance(f.members[0]),100000);assert.equal(await balance(f.owner),100000);
@@ -40,6 +45,9 @@ test('reviewed fixed payouts deduct dues without changing configured financial m
    const overview=await require('../utils/memberFinance').getChitFinancialOverview(db,await chit(f),[{member_id:f.members[0].id,assigned_month:1}]);
    assert.equal(overview[0].summary.pendingDues,100);
    const payment=await pay(f);assert.equal(payment.code,201,JSON.stringify(payment.body));assert.equal(payment.body.payment.wallet_debit,100);
+   assert.equal(payment.body.summary.payments[0].wallet_paid,100);assert.equal(payment.body.summary.payments[0].payout_deduction,900);
+   const [[notice]]=await db.query("SELECT payload FROM notifications WHERE user_id=? AND chit_id=? AND type='PAYMENT' ORDER BY notification_id DESC LIMIT 1",[f.members[0].id,f.chitId]);
+   assert.equal(Number((typeof notice.payload==='string'?JSON.parse(notice.payload):notice.payload).amount),100,'notification reports only the actual wallet debit');
    assert.equal(await balance(f.owner),100100);assert.equal(await balance(f.members[0]),99900);assert.equal(payment.body.chit_status,'COMPLETED');
    const [[stored]]=await db.query('SELECT amount FROM fixed_chit_payouts WHERE chit_id=?',[f.chitId]);assert.equal(Number(stored.amount),900);
   });

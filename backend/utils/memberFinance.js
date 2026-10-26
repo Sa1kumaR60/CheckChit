@@ -5,6 +5,14 @@ const { getInstallmentState, isSettledPayment } = require("./installmentEligibil
 const { DEFAULT_DEFAULTER_MONTHS, roundCurrency } = require("./chitCalculations");
 const { getFixedChitInstallmentAmount } = require("./fixedChit");
 
+const describeSettlement = (payments,offsets) => {
+  for (const payment of payments) {
+    const offset=offsets.find(o=>Number(o.installment_number)===Number(payment.installment_number));
+    payment.payout_deduction=roundCurrency(Number(offset?.principal||0)+Number(offset?.fine||0));
+    payment.wallet_paid=roundCurrency(Math.max(0,Number(payment.amount_paid)-payment.payout_deduction));
+  }
+};
+
 const getMonthlyRules = async (db, chitId) => {
   const [rules] = await db.query(
     "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
@@ -74,7 +82,9 @@ const getMemberFinancialSummary = async (db, chit, memberId, referenceDate) => {
   });
   const details = fineDetails(chit, unpaidInstallments, monthlyRules, membership?.assigned_month, referenceDate, policy);
   if (['AUCTION','FIXED'].includes(chit.type)) {
-    details.obligations = Deductions.subtract(details.obligations, await Deductions.totals(db,chit.chit_id,memberId));
+    const offsets=await Deductions.totals(db,chit.chit_id,memberId);
+    describeSettlement(payments,offsets);
+    details.obligations = Deductions.subtract(details.obligations, offsets);
     pendingDues = roundCurrency(details.obligations.reduce((n,o)=>n+o.principal,0));
     details.pendingFines = roundCurrency(details.obligations.reduce((n,o)=>n+o.fine,0));
   }
@@ -124,6 +134,7 @@ const getChitFinancialOverview = async (db, chit, members, referenceDate) => {
   const overview = members.map(member => {
     const memberId = member.member_id || member.user_id;
     const payments = paymentsByMember[memberId] || [];
+    describeSettlement(payments,offsets.filter(o=>Number(o.member_id)===Number(memberId)));
     
     const { dueInstallmentCount, unpaidInstallments, nextPayableInstallment } = getInstallmentState(chit, payments, referenceDate);
 

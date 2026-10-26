@@ -456,7 +456,7 @@ function PaymentPage() {
                             {getStatusBadge(p.payment_status)}
                           </div>
                           <div className="flex-between mt-4" style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                            <span>Paid: <strong>₹{Number(p.amount_paid).toLocaleString("en-IN")}</strong></span>
+                            <span>Settled: <strong>₹{Number(p.amount_paid).toLocaleString("en-IN")}</strong>{Number(p.payout_deduction)>0&&<small> — wallet payment ₹{Number(p.wallet_paid).toLocaleString('en-IN')}; payout deduction ₹{Number(p.payout_deduction).toLocaleString('en-IN')}</small>}</span>
                             <span>{new Date(p.paid_at).toLocaleDateString("en-IN")}</span>
                           </div>
                         </div>

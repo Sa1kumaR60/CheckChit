@@ -42,6 +42,10 @@ const getFixedPayoutOverview = async (connection, chit, { monthlyRules, members,
   );
   const totalReleasedPaise = sumMoney(released, "amount");
   const totalCollectedPaise = sumMoney(validPayments, "amount_paid");
+  const partialDeductions = receipts.flatMap(row => {
+    const receipt=typeof row.receipt_json==='string'?JSON.parse(row.receipt_json):row.receipt_json;
+    return (receipt.deductions||[]).filter(d=>!validPayments.some(p=>Number(p.member_id)===Number(receipt.member_id)&&Number(p.installment_number)===Number(d.installment_number)));
+  });
   const penaltiesCollectedPaise = sumMoney(validPayments, "late_fee");
   const schedule = Array.from({ length: Number(chit.duration_months) }, (_, index) => {
     const month = index + 1;
@@ -52,7 +56,7 @@ const getFixedPayoutOverview = async (connection, chit, { monthlyRules, members,
       Number(payment.installment_number) === month &&
       countedMembers.some((member) => Number(member.member_id) === Number(payment.member_id))
     ).map((payment) => Number(payment.member_id)));
-    const collectedPaise = sumMoney(validPayments.filter((payment) => Number(payment.installment_number) === month), "amount_paid");
+    const collectedPaise = sumMoney(validPayments.filter((payment) => Number(payment.installment_number) === month), "amount_paid") + partialDeductions.filter(d=>Number(d.installment_number)===month).reduce((n,d)=>n+toPaise(d.principal)+toPaise(d.fine),0);
     // Payments for future installments cannot fund an earlier month's payout.
     const availablePaise = sumMoney(validPayments.filter((payment) => Number(payment.installment_number) <= month), "amount_paid") -
       totalReleasedPaise - commissionCollectedPaise + toPaise(extra.partial) + toPaise(extra.funding);

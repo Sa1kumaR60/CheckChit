@@ -7,6 +7,10 @@ import { getWalletDetails } from "../api/walletApi";
 import { adminResetMemberPassword } from "../api/authApi";
 import { clearAuthSession, getStoredUser } from "../utils/authStorage";
 
+const groupStatus = chit => chit.status === "PAYOUT_PENDING"
+  ? (chit.commission_model === "CF2_RESERVE" && Number(chit.released_payout_count || 0) >= Number(chit.duration_months) ? "Final Settlement Pending" : "Payout Pending")
+  : chit.status;
+
 function AdminDashboard() {
   const {t}=useLanguage();
   const navigate = useNavigate();
@@ -163,7 +167,7 @@ function AdminDashboard() {
                           <span style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
                             <strong style={{ color: "var(--text-primary)" }}>{chit.group_name}</strong>
                             <span style={{ color: "var(--text-muted)", fontSize: "0.78rem" }}>
-                              #{chit.chit_id} | {getChitLabel(chit)} | {chit.status === "PAYOUT_PENDING" ? "Payout Pending" : chit.status}
+                              #{chit.chit_id} | {getChitLabel(chit)} | {groupStatus(chit)}
                             </span>
                             <span style={{ color: "var(--text-secondary)", fontSize: "0.78rem" }}>
                               {chit.joined_members} / {chit.total_members} members joined
@@ -183,7 +187,7 @@ function AdminDashboard() {
                       <div className="flex-between mb-4" style={{ alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
                         <div>
                           <span className={`badge ${getChitStatusBadgeClass(selectedChit.status)}`}>
-                            {selectedChit.status === "PAYOUT_PENDING" ? "Payout Pending" : selectedChit.status}
+                            {groupStatus(selectedChit)}
                           </span>
                           <h3 style={{ marginTop: "0.75rem" }}>{selectedChit.group_name}</h3>
                           <p className="view-subtitle">
@@ -207,7 +211,7 @@ function AdminDashboard() {
                           </span>
                         </div>
                         <div style={{ border: "1px solid var(--panel-border)", borderRadius: "var(--radius-sm)", padding: "1rem", background: "rgba(255, 255, 255, 0.03)" }}>
-                          <span className="stat-label">Payments Collected</span>
+                          <span className="stat-label">Installments Settled</span>
                           <span className="stat-value" style={{ color: "var(--accent)", fontSize: "1.45rem" }}>
                             ₹{money(selectedChit.total_collected)}
                           </span>
@@ -241,7 +245,7 @@ function AdminDashboard() {
                           <div className="preview-row"><span>Members Joined</span><strong>{selectedChit.joined_members} / {selectedChit.total_members}</strong></div>
                           <div className="preview-row"><span>Duration</span><strong>{selectedChit.duration_months} months</strong></div>
                           <div className="preview-row"><span>Due Date</span><strong>Day {selectedChit.monthly_due_date}</strong></div>
-                          <div className="preview-row"><span>Grace Period</span><strong>{selectedChit.grace_period_days} days</strong></div>
+                          <div className="preview-row"><span>{selectedChit.block_fines?'Fines begin':'Grace Period'}</span><strong>{selectedChit.block_fines?'Day 16':`${selectedChit.grace_period_days} days`}</strong></div>
                           <div className="preview-row"><span>Payments Recorded</span><strong>{selectedChit.payment_count}</strong></div>
                           <div className="preview-row"><span>On-time / Late</span><strong>{selectedChit.on_time_payments} / {selectedChit.late_payments}</strong></div>
                           <div className="preview-row"><span>Defaulters</span><strong>{selectedChit.defaulter_count}</strong></div>
@@ -329,7 +333,7 @@ function AdminDashboard() {
                           </td>
                           <td>
                             <span className={`badge ${getChitStatusBadgeClass(chit.status)}`}>
-                              {chit.status === "PAYOUT_PENDING" ? "Payout Pending" : chit.status}
+                              {groupStatus(chit)}
                             </span>
                           </td>
                           <td style={{ color: chit.defaulter_count > 0 ? "var(--danger)" : "var(--text-muted)" }}>
@@ -360,7 +364,7 @@ function AdminDashboard() {
                 <h2 className="mb-4" style={{ color: "var(--danger)" }}>Defaulter Escalation Center</h2>
                 {dashboard.defaulters.length === 0 ? (
                   <div className="text-center" style={{ padding: "2.5rem 0" }}>
-                    <p style={{ color: "var(--text-muted)" }}>All active members have paid their monthly dues on time!</p>
+                    <p style={{ color: "var(--text-muted)" }}>No members currently meet the overdue-default threshold.</p>
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
