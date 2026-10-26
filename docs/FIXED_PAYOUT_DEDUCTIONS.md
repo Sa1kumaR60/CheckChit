@@ -33,7 +33,9 @@ The recovery runner applies it twice to verify repeatability in its disposable
 database. All 75 recovery checks passed, including new CF1/CF2 deductions,
 funding repayment, reserve closure, stale previews, duplicate release races,
 held funds, ownership, production blocking and rollback after wallet credits.
-Frontend lint and build passed. Signed-in browser walkthrough remains pending.
+Frontend lint and build passed. The signed-in browser walkthrough was subsequently
+completed; see [RECOVERY_BROWSER_WALKTHROUGH.md](RECOVERY_BROWSER_WALKTHROUGH.md)
+for the verified cases and limits.
 
 This checkpoint is local to codex/restore-fixed-chit-flow. No GitHub push, phone
 demo update, database reset or real payout was performed.

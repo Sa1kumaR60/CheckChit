@@ -14,12 +14,20 @@ test('demo cannot share the normal database or storage or run with production KY
   assert.doesNotThrow(() => assertDemoEnvironment(env));
   for (const patch of [{ DB_NAME: 'chit_fund' }, { DEMO_STORAGE_ROOT: path.resolve(__dirname, '../uploads') }, { NODE_ENV: 'production' }, { KYC_PROVIDER: 'DIGILOCKER' }, { JWT_SECRET: 'short' }]) assert.throws(() => assertDemoEnvironment({ ...env, ...patch }));
 });
-test('fictional identity is unique across participants and callbacks stay on the phone origin', async () => {
-  process.env.DEMO_MODE = 'true';
+test('fictional session identities are unique and simulator redirects preserve the configured origin', async () => {
   const adapter = new (require('../services/kyc/MockKycAdapter'))();
-  const first = await adapter.processCallback({ code: 'mock_authorization_code_sandbox', mockName: 'Family One', mockUserId: 1 });
-  const second = await adapter.processCallback({ code: 'mock_authorization_code_sandbox', mockName: 'Family Two', mockUserId: 2 });
-  assert.notEqual(first.cleanAadhaar, second.cleanAadhaar);
-  assert.equal(first.verifiedName, 'Family One');
-  assert.equal((await adapter.initiateVerification({ stateToken: 'test' })).redirectUrl, '/kyc/callback?code=mock_authorization_code_sandbox&state=test');
+  const session = { mock_scenario: 'SUCCESS', mock_identity: 'SELF' };
+  const first = await adapter.processCallback({ session: { ...session, user_id: 1 } });
+  const second = await adapter.processCallback({ session: { ...session, user_id: 2 } });
+  assert.equal(first.success, true);
+  assert.equal(second.success, true);
+  assert.notEqual(first.aadhaar.identityKey, second.aadhaar.identityKey);
+  assert.notEqual(first.pan.number, second.pan.number);
+  assert.equal(first.aadhaar.name, 'TEST PERSON SELF 1');
+  assert.equal(first.pan.name, first.aadhaar.name);
+  const frontendUrl = 'https://family-demo.example.invalid';
+  const redirect = new URL((await adapter.initiateVerification({ frontendUrl, stateToken: 'test+/=&' })).redirectUrl);
+  assert.equal(redirect.origin, frontendUrl);
+  assert.equal(redirect.pathname, '/kyc/simulator');
+  assert.equal(redirect.searchParams.get('state'), 'test+/=&');
 });

@@ -1,9 +1,14 @@
 # Auction payout recovery checkpoint
 
+This document records the auction payout stage. Fixed-payout integration was
+subsequently completed in [FIXED_PAYOUT_DEDUCTIONS.md](FIXED_PAYOUT_DEDUCTIONS.md),
+and the signed-in walkthrough is recorded in
+[RECOVERY_BROWSER_WALKTHROUGH.md](RECOVERY_BROWSER_WALKTHROUGH.md).
+
 This stage integrates payout release for the restored application's new auction
 sessions. CF1/CF2 payout calculations, commission handling and reserves remain
-unchanged. Applying the new deductions/funding policy to fixed payouts is still
-a separate step; the fixed payout gate continues to use its original rules.
+unchanged. The later fixed-payout checkpoint applies the same deductions/funding
+policy while preserving the original configured payout calculations.
 
 The organizing admin reviews the figures, then confirms their password to release
 a simulated wallet payout. Production release is blocked because live transfer
@@ -30,7 +35,7 @@ deductions, later fines, advance repayment, held funds, authorization, stale
 previews, transaction rollback after credits, and final settlement. Existing
 fixed payout/reserve regressions remain in that same suite.
 
-Frontend lint and production build are separate checks. A signed-in browser
-walkthrough remains pending; automated checks are not a live-money certification.
+Frontend lint and production build passed. The signed-in browser walkthrough
+was subsequently completed; its scope and limitations are in the linked report.
 No GitHub push, master update, phone-demo change or database reset is part of this
 checkpoint.
