@@ -20,7 +20,7 @@ apiClient.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401 || error.response?.status === 403) {
       const isAuthRoute = ["/", "/register"].includes(window.location.pathname);
-      if (!isAuthRoute && error.response?.data?.message === "Invalid token") {
+      if (!isAuthRoute && (error.response?.data?.message === "Invalid token" || error.response?.data?.sessionRevoked)) {
         clearAuthSession();
         window.location.href = "/";
       }

@@ -1,5 +1,5 @@
 const db = require("../db");
-const { getMemberFinancialSummary } = require("../utils/memberFinance");
+const { getMemberFinancialSummary, getChitFinancialOverview } = require("../utils/memberFinance");
 
 const dbPromise = db.promise();
 
@@ -73,6 +73,7 @@ const getAdminDashboard = async (req, res) => {
           FROM payments p
           JOIN chits pc ON pc.chit_id = p.chit_id
           WHERE p.installment_number BETWEEN 1 AND pc.duration_months
+            AND p.payment_status IN ('PAID_ON_TIME','PAID_EARLY','LATE_PAYMENT')
           GROUP BY p.chit_id
         ) payment_stats ON payment_stats.chit_id = c.chit_id
         LEFT JOIN (
@@ -112,6 +113,22 @@ const getAdminDashboard = async (req, res) => {
       `,
       [adminId]
     );
+
+    for (const chit of chits) {
+      const [members]=await dbPromise.query("SELECT member_id,assigned_month FROM chit_members WHERE chit_id=? AND status IN ('ACCEPTED','VERIFIED','ACTIVE','PAID_CURRENT','LATE_PAYMENT','DEFAULTER','DEFAULTED','COMPLETED')",[chit.chit_id]);
+      const summaries=await getChitFinancialOverview(dbPromise,chit,members);
+      chit.pending_installments=summaries.reduce((n,m)=>n+m.summary.pendingPrincipal,0);
+      chit.pending_fines=summaries.reduce((n,m)=>n+m.summary.pendingFines,0);
+      const policy=await require('../services/installmentFines').policy(dbPromise,chit.chit_id);
+      if(policy){chit.monthly_due_date=15;chit.grace_period_days=0;chit.block_fines=true;}
+      // Partial deductions are settled value even before a complete payment row exists.
+      const [[partial]]=await dbPromise.query(`SELECT COALESCE(SUM(d.principal+d.fine),0) n FROM (
+        SELECT member_id,installment_number,principal,fine FROM payout_deductions WHERE chit_id=?
+        UNION ALL SELECT member_id,installment_number,principal,fine FROM fixed_payout_deductions WHERE chit_id=?) d
+        WHERE NOT EXISTS(SELECT 1 FROM payments p WHERE p.chit_id=? AND p.member_id=d.member_id AND p.installment_number=d.installment_number AND p.payment_status IN ('PAID_ON_TIME','PAID_EARLY','LATE_PAYMENT'))`,[chit.chit_id,chit.chit_id,chit.chit_id]);
+      chit.total_collected=Number(chit.total_collected)+Number(partial.n);
+      if(chit.commission_model==='CF2_RESERVE')chit.reserve_fund=Number(chit.reserve_fund)+Number(partial.n);
+    }
 
     const [openAuctions] = await dbPromise.query(
       `
@@ -191,7 +208,7 @@ const getAdminDashboard = async (req, res) => {
         locked_auction_amount: Number(finance?.locked_auction_amount || 0),
         reserve_fund: chits.reduce((total, chit) => total + Number(chit.reserve_fund || 0), 0),
         commission_earned: Number(finance?.commission_earned || 0),
-        pending_installments: Number(finance?.pending_installments || 0),
+        pending_installments: chits.reduce((n,c)=>n+Number(c.pending_installments),0),
         available_balance: Number(adminWallet?.balance || 0),
       },
       chits,
@@ -252,7 +269,7 @@ const getMemberDashboard = async (req, res) => {
         FROM auctions a
         JOIN chit_members cm ON cm.chit_id = a.chit_id
         JOIN chits c ON c.chit_id = a.chit_id
-        WHERE cm.member_id = ? AND a.status = 'OPEN'
+        WHERE cm.member_id = ? AND a.status IN ('OPEN','RUNNING')
         ORDER BY a.started_at DESC
       `,
       [memberId]

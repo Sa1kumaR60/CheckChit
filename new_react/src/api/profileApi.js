@@ -1,4 +1,5 @@
 import apiClient from "./client";
+import { confirmSensitiveAction } from '../utils/actionConfirmation';
 
 export const getProfile = async () => {
   const response = await apiClient.get("/profile");
@@ -10,15 +11,18 @@ export const updateProfile = async (data) => {
   return response.data;
 };
 
-export const uploadAvatar = async (formData) => {
-  const response = await apiClient.post("/profile/avatar", formData, {
-    headers: { "Content-Type": "multipart/form-data" },
-  });
+export const getAvatarPhoto = async (signal) => {
+  const response = await apiClient.get("/profile/avatar", { responseType: "blob", signal });
   return response.data;
 };
 
-export const deleteAvatar = async () => {
-  const response = await apiClient.delete("/profile/avatar");
+export const uploadAvatar = async (formData, options = {}) => {
+  const response = await apiClient.post("/profile/avatar", formData, options);
+  return response.data;
+};
+
+export const deleteAvatar = async (options = {}) => {
+  const response = await apiClient.delete("/profile/avatar", options);
   return response.data;
 };
 
@@ -58,7 +62,7 @@ export const getAdminSettlementAccount = async () => {
 };
 
 export const updateAdminSettlementAccount = async (data) => {
-  const response = await apiClient.put("/profile/settlement-account", data);
+  const response = await apiClient.put("/profile/settlement-account", data,{headers:{'X-Action-Confirmation':await confirmSensitiveAction()}});
   return response.data;
 };
 

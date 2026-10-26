@@ -102,7 +102,8 @@ function createKycController({ pool, factory = KycProviderFactory, getConfig = c
       "UPDATE kyc_verification_sessions SET status = ?, reason_code = ?, public_result = ?, code_verifier = NULL, authorization_code_hash = NULL WHERE session_id = ?",
       [sessionStatus, reasonCode, JSON.stringify(result), session.session_id]);
     await event(connection, req, kyc, evidence ? "VERIFIED" : sessionStatus, status, reasonCode, mode, session.session_id);
-    if (evidence) await connection.query("INSERT INTO notifications (user_id, type, message) VALUES (?, 'KYC_STATUS', ?)", [req.user.id, result.message]);
+    await require('../services/notificationEvents').notify(connection, { userId:req.user.id,type:'KYC_STATUS',key:`kyc:${session.session_id}:${sessionStatus}`,
+      payload:{status:evidence?(mode==='SIMULATED'?'Simulation passed':'VERIFIED'):sessionStatus},url:'/profile',sms:mode==='LIVE',critical:true });
     // config is checked both when claiming and finalizing; simulation never grants live eligibility.
     if (evidence && (!config.available || config.mode !== mode)) throw new Error("Verification configuration changed");
     return result;

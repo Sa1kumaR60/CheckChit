@@ -72,9 +72,13 @@ const buildMonthlyPoolSnapshot = async (db, chit, installmentNumber) => {
     [...AUCTION_MEMBER_STATUSES, chit.chit_id, ...COUNTED_MEMBER_STATUSES]
   );
 
-  const poolAmount = roundCurrency(
-    paidRows.reduce((total, row) => total + Number(row.amount_paid || 0), 0)
-  );
+  const [[partial]] = await db.query(`SELECT COALESCE(SUM(d.principal+d.fine),0) total,COALESCE(SUM(d.principal),0) principal
+    FROM (SELECT member_id,installment_number,principal,fine FROM payout_deductions WHERE chit_id=?
+      UNION ALL SELECT member_id,installment_number,principal,fine FROM fixed_payout_deductions WHERE chit_id=?) d
+    WHERE d.installment_number=? AND NOT EXISTS(SELECT 1 FROM payments p WHERE p.chit_id=? AND p.member_id=d.member_id
+      AND p.installment_number=d.installment_number AND p.payment_status IN ('PAID_ON_TIME','PAID_EARLY','LATE_PAYMENT'))`,
+    [chit.chit_id,chit.chit_id,installment,chit.chit_id]);
+  const poolAmount = roundCurrency(paidRows.reduce((total,row)=>total+Number(row.amount_paid||0),0)+Number(partial.total));
   const paidMemberIds = [...new Set(paidRows.map((row) => Number(row.member_id)))];
   const paidMemberCount = paidMemberIds.length;
   const joinedMemberCount = Number(memberCounts?.joined_member_count || 0);
@@ -95,7 +99,8 @@ const buildMonthlyPoolSnapshot = async (db, chit, installmentNumber) => {
   );
   const minimumMembersRequired = getMinimumMembersRequired(chit);
   const minimumCollectionRequired = getMinimumCollectionRequired(chit, expectedAmount);
-  const pendingInstallmentAmount = roundCurrency(Math.max(0, expectedAmount - poolAmount));
+  const principalCollected = paidRows.reduce((total,row)=>total+Number(row.amount_due||0),0)+Number(partial.principal);
+  const pendingInstallmentAmount = roundCurrency(Math.max(0, expectedAmount - principalCollected));
   const isReady =
     paidMemberCount >= minimumMembersRequired && poolAmount >= minimumCollectionRequired;
 

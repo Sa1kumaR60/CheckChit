@@ -1,6 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 require("dotenv").config();
+require("./services/avatarStorage").getAvatarStorage();
 
 const db = require("./db");
 
@@ -14,29 +15,33 @@ const notificationRoutes = require("./routes/notificationRoutes");
 const profileRoutes = require("./routes/profileRoutes");
 const { initCronJobs } = require("./services/cronService");
 
-const path = require("path");
-
 const app = express();
+app.disable('x-powered-by');
+const production = process.env.NODE_ENV === 'production';
+if (production && (!process.env.FRONTEND_URL?.startsWith('https://') || (process.env.JWT_SECRET || '').length < 32)) throw new Error('Production requires an HTTPS FRONTEND_URL and a strong JWT_SECRET.');
+if (process.env.TRUST_PROXY_HOPS) app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS));
 
 app.use(cors({
   origin: function(origin, callback) {
-    // Allow any origin for local development testing
-    callback(null, true);
+    callback(null, !production || !origin || origin === new URL(process.env.FRONTEND_URL).origin);
   },
   credentials: true
 }));
+app.use('/api/provider-events', require('./routes/providerRoutes'));
 app.use(express.json({ limit: "1mb" }));
 
-// Static uploads route for avatar media
-app.use("/uploads", express.static(path.join(__dirname, "uploads"), { dotfiles: "ignore", index: false }));
+// Avatar files are private; raw upload paths must never bypass authorization.
+app.use("/uploads", (_req, res) => res.status(404).json({ message: "Not found" }));
 
 app.use("/api/auth", authRoutes);
 app.use("/api/chits", chitRoutes);
 app.use("/api/payments", paymentRoutes);
+app.use("/api/testing", require("./routes/chitCalendarRoutes"));
 app.use("/api/auctions", auctionRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 app.use("/api/wallets", walletRoutes);
 app.use("/api/notifications", notificationRoutes);
+app.use('/api/chats', require('./routes/chatRoutes'));
 app.use("/api/profile", profileRoutes);
 
 app.get("/", (req, res) => {
@@ -49,4 +54,5 @@ app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   // Initialize scheduled tasks
   initCronJobs();
+  require("./services/auctionBidding").startWorker();
 });

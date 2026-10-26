@@ -26,3 +26,7 @@ KYC_TEST_REPORT.md
 PROJECT_CONTEXT.md
 desktop.ini
 _ON
+
+# Browser-test outputs
+new_react/test-results/
+new_react/playwright-report/

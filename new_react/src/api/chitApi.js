@@ -1,6 +1,7 @@
 import api from "./client";
+import { confirmSensitiveAction } from '../utils/actionConfirmation';
 export const reviewSettlement = async (chitId) => (await api.get(`/chits/${chitId}/settlement`)).data;
-export const confirmSettlement = async (chitId, review_token) => (await api.post(`/chits/${chitId}/settlement`, { review_token, reviewed: true })).data;
+export const confirmSettlement = async (chitId, review_token) => (await api.post(`/chits/${chitId}/settlement`, { review_token, reviewed: true },{headers:{'X-Action-Confirmation':await confirmSensitiveAction()}})).data;
 
 export const getChits = async () => {
   const response = await api.get("/chits");
@@ -12,8 +13,10 @@ export const getChitDetails = async (chitId) => {
   return response.data;
 };
 
-export const releasePayout = async (chitId, installmentNumber) => {
-  const response = await api.post(`/chits/${chitId}/payouts/${installmentNumber}/release`);
+export const previewFixedPayout = async (chitId, installmentNumber) => (await api.get(`/chits/${chitId}/payouts/${installmentNumber}/preview`)).data;
+export const releasePayout = async (chitId, installmentNumber, preview_token) => {
+  const confirmation=await confirmSensitiveAction();
+  const response = await api.post(`/chits/${chitId}/payouts/${installmentNumber}/release`, {preview_token}, {headers:{'X-Action-Confirmation':confirmation}});
   return response.data;
 };
 

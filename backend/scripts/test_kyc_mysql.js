@@ -27,14 +27,17 @@ async function main() {
     process.env.DB_NAME = database;
     process.env.NODE_ENV = "test";
     process.env.KYC_PROVIDER = "MOCK";
+    process.env.TEST_CLOCK_ENABLED = 'true';
     process.env.FRONTEND_URL = "http://localhost:5173";
     process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex");
     process.env.KYC_HASH_PEPPER = crypto.randomBytes(32).toString("hex");
+    const testPassword = crypto.randomBytes(24).toString('hex');
+    const passwordHash = await require('bcrypt').hash(testPassword, 10);
     const users = new Map();
     async function addUser(role = "MEMBER") {
       const index = users.size + 1;
       const phone = String(8000000000 + index);
-      const [result] = await connection.query("INSERT INTO users (name, phone, email, password_hash, role) VALUES (?, ?, ?, 'TEST_ONLY', ?)", [`Test account ${index}`, phone, `test${index}@example.invalid`, role]);
+      const [result] = await connection.query("INSERT INTO users (name, phone, email, password_hash, role) VALUES (?, ?, ?, ?, ?)", [`Test account ${index}`, phone, `test${index}@example.invalid`, passwordHash, role]);
       const user = { id: result.insertId, phone, role, token: jwt.sign({ id: result.insertId, token_version: 0 }, process.env.JWT_SECRET) };
       users.set(user.id, user); return user;
     }
@@ -60,10 +63,15 @@ async function main() {
     server = await new Promise(resolve => { const listener = app.listen(0, "127.0.0.1", () => resolve(listener)); });
     db = require("../db").promise();
     const base = `http://127.0.0.1:${server.address().port}`;
-    async function api(user, route, body, method = body === undefined ? "GET" : "POST") {
-      const response = await fetch(`${base}${route}`, { method, headers: { Authorization: `Bearer ${user.token}`, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    async function api(user, route, body, method = body === undefined ? "GET" : "POST", headers = {}) {
+      const response = await fetch(`${base}${route}`, { method, headers: { Authorization: `Bearer ${user.token}`, "Content-Type": "application/json", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       const text = await response.text();
       return { status: response.status, body: text.startsWith("{") || text.startsWith("[") ? JSON.parse(text) : text };
+    }
+    async function confirmedApi(user, route, body) {
+      const proof = await api(user, '/api/auth/confirm-action', { password: testPassword });
+      assert.equal(proof.status, 200, JSON.stringify(proof.body));
+      return api(user, route, body, 'POST', { 'X-Action-Confirmation': proof.body.confirmation });
     }
     async function initiate(user) {
       const response = await api(user, "/api/profile/kyc/initiate", {});
@@ -152,7 +160,9 @@ async function main() {
     assert.equal((await api(admin, `/api/chits/${groupId}/invite`, { phone: unverified.phone })).status, 403);
     await connection.query("UPDATE user_kyc SET aadhaar_verified = 1 WHERE user_id = ?", [admin.id]);
     assert.equal((await api(member, "/api/chits/claim-invite", { token: invitation.invitation_token })).status, 200);
-    assert.equal((await api(member, "/api/chits/claim-invite", { token: invitation.invitation_token })).status, 409);
+    assert.equal((await api(member, "/api/chits/claim-invite", { token: invitation.invitation_token })).status, 200);
+    const [[joinedCount]] = await connection.query('SELECT COUNT(*) count FROM chit_members WHERE chit_id=? AND member_id=?', [groupId, member.id]);
+    assert.equal(Number(joinedCount.count), 1, 'acceptance retries cannot create another membership');
     check("invitation issuance and acceptance require both verified parties and the intended recipient", () => {});
 
     const lookup = await api(admin, `/api/profile/admin/member-verification?phone=${member.phone}`);
@@ -190,7 +200,7 @@ async function main() {
     assert.equal((await api(admin, `/api/chits/wizard/${fixedId}/slots`, { slots: [
       { assigned_month: 1, invitee_phone: member.phone }, { assigned_month: 2, invitee_phone: secondMember.phone },
     ] })).status, 200);
-    const [fixedInvitations] = await connection.query("SELECT * FROM chit_invitations WHERE chit_id = ?", [fixedId]);
+    const [fixedInvitations] = await connection.query("SELECT * FROM chit_invitations WHERE chit_id = ? AND status='PENDING'", [fixedId]);
     for (const invited of [member, secondMember]) {
       const invitation = fixedInvitations.find(row => row.user_id === invited.id);
       assert.equal((await api(invited, "/api/chits/claim-invite", { token: invitation.invitation_token })).status, 200);
@@ -209,21 +219,31 @@ async function main() {
       await connection.query(`INSERT INTO transactions (wallet_id, amount, type, reference_id, reference_type)
         VALUES (?, 800, 'INSTALLMENT_PAYMENT', ?, 'PAYMENT')`, [wallet.wallet_id, payment.insertId]);
     }
+    // Exercise each payout in its own month so later installments are not already overdue.
+    await connection.query("INSERT INTO admin_test_dates (admin_id,test_date) VALUES (?,'2020-01-15')", [admin.id]);
     await recordInstallment(member, 1); await recordInstallment(secondMember, 1);
-    const firstRelease = await api(admin, `/api/chits/${fixedId}/payouts/1/release`, {});
+    assert.equal((await api(admin, `/api/chits/${fixedId}/payouts/1/release`, {})).status, 403, 'payout requires password confirmation');
+    const firstPreview = await api(admin, `/api/chits/${fixedId}/payouts/1/preview`);
+    assert.equal(firstPreview.status, 200, JSON.stringify(firstPreview.body));
+    const firstRelease = await confirmedApi(admin, `/api/chits/${fixedId}/payouts/1/release`, { preview_token: firstPreview.body.preview_token });
     assert.equal(firstRelease.status, 201, JSON.stringify(firstRelease.body));
     assert.equal(firstRelease.body.payout.amount, 1000);
-    await recordInstallment(member, 2);
-    const secondRelease = await api(admin, `/api/chits/${fixedId}/payouts/2/release`, {});
+    await connection.query("UPDATE admin_test_dates SET test_date='2020-02-15' WHERE admin_id=?", [admin.id]);
+    // The second winner is paid current; reserve still covers the other member's unpaid installment.
+    await recordInstallment(secondMember, 2);
+    const secondPreview = await api(admin, `/api/chits/${fixedId}/payouts/2/preview`);
+    assert.equal(secondPreview.status, 200, JSON.stringify(secondPreview.body));
+    const secondRelease = await confirmedApi(admin, `/api/chits/${fixedId}/payouts/2/release`, { preview_token: secondPreview.body.preview_token });
     assert.equal(secondRelease.status, 201, JSON.stringify(secondRelease.body));
     assert.equal(secondRelease.body.payout.amount, 1000);
     assert.equal((await api(admin, `/api/chits/${fixedId}/settlement`)).body.can_close, false);
-    await recordInstallment(secondMember, 2);
+    await recordInstallment(member, 2);
+    await connection.query("UPDATE admin_test_dates SET test_date=(SELECT end_date FROM chits WHERE chit_id=?) WHERE admin_id=?", [fixedId, admin.id]);
     const review = await api(admin, `/api/chits/${fixedId}/settlement`);
     assert.equal(review.body.can_close, true, JSON.stringify(review.body));
     assert.equal(review.body.final_surplus, 1100);
     assert.equal((await api(member, `/api/chits/${fixedId}/settlement`)).status, 403);
-    const closed = await api(admin, `/api/chits/${fixedId}/settlement`, { reviewed: true, review_token: review.body.review_token });
+    const closed = await confirmedApi(admin, `/api/chits/${fixedId}/settlement`, { reviewed: true, review_token: review.body.review_token });
     assert.equal(closed.status, 200, JSON.stringify(closed.body));
     const [[finalGroup]] = await connection.query("SELECT status FROM chits WHERE chit_id = ?", [fixedId]);
     const [[adminWallet]] = await connection.query("SELECT balance FROM wallets WHERE user_id = ?", [admin.id]);

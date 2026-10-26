@@ -5,7 +5,7 @@ const recordAuditLog = async (
   { userId = null, actionType, referenceType = "SYSTEM", referenceId = null, details = {} }
 ) => {
   const connection = db || dbPool.promise();
-  await connection.query(
+  const [result] = await connection.query(
     `
       INSERT INTO audit_logs (
         user_id,
@@ -24,6 +24,8 @@ const recordAuditLog = async (
       JSON.stringify(details),
     ]
   );
+  await require('../services/notificationEvents').fromAudit(connection,
+    { userId, actionType, referenceType, referenceId, details }, result.insertId);
 };
 
 const record = async ({ userId = null, actionType, referenceType = "SYSTEM", referenceId = null, details = {} }) => {

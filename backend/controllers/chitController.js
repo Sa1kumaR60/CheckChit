@@ -39,10 +39,10 @@ const getChits = async (req, res) => {
          FROM chits c
          JOIN users u ON u.user_id = c.admin_id
          LEFT JOIN chit_members cm ON cm.chit_id = c.chit_id AND cm.member_id = ?
-         LEFT JOIN chit_invitations ci ON ci.chit_id = c.chit_id AND (ci.user_id = ? OR ci.invitee_phone = (SELECT phone FROM users WHERE user_id = ?))
+         LEFT JOIN chit_invitations ci ON ci.invitation_id=(SELECT MAX(i.invitation_id) FROM chit_invitations i WHERE i.chit_id=c.chit_id AND i.user_id=?)
          WHERE cm.chit_member_id IS NOT NULL OR ci.invitation_id IS NOT NULL
          ORDER BY c.created_at DESC`,
-        [userId, userId, userId]
+        [userId, userId]
       );
     }
 
@@ -108,7 +108,11 @@ const getChitDetails = async (req, res) => {
       }
     }
     if (!isOrganizer) for (const slot of slots) {
-      if (Number(slot.member_id) !== Number(userId)) delete slot.invitation_token;
+      if (Number(slot.member_id) !== Number(userId)) {
+        delete slot.invitation_token;
+        delete slot.invitee_phone;
+        delete slot.invitee_email;
+      }
     }
 
     const [auctions] = await dbPromise.query(
@@ -141,13 +145,21 @@ const getChitDetails = async (req, res) => {
       ? await getFixedPayoutOverview(dbPromise, chit, { monthlyRules, members, payments })
       : null;
 
+    if (!isOrganizer) for (const member of members) {
+      if (Number(member.member_id) !== Number(userId)) {
+        delete member.phone;
+        delete member.email;
+        delete member.merit_score;
+      }
+    }
+
     return res.status(200).json({
       chit,
       monthlyRules,
       slots,
       members,
       auctions,
-      payments,
+      payments: isOrganizer ? payments : payments.filter(p => Number(p.member_id) === Number(userId)),
       simulation,
       payouts,
     });
@@ -178,6 +190,14 @@ const deleteChit = async (req, res) => {
     if (Number(chit.admin_id) !== Number(adminId)) {
       await connection.rollback();
       return res.status(403).json({ message: "You do not manage this chit group" });
+    }
+
+    const [[history]] = await connection.query(`SELECT
+      (SELECT COUNT(*) FROM chit_members WHERE chit_id=? AND status <> 'INVITED') AS joined,
+      (SELECT COUNT(*) FROM chat_messages WHERE chit_id=?) AS messages`, [chitId, chitId]);
+    if (Number(history.joined) || Number(history.messages)) {
+      await connection.rollback();
+      return res.status(409).json({ message: 'Groups with joined members or conversation history are retained for their records.' });
     }
 
     const [[activity]] = await connection.query(
@@ -223,6 +243,8 @@ const deleteChit = async (req, res) => {
     await connection.query("DELETE FROM auctions WHERE chit_id = ?", [chitId]);
     await connection.query("DELETE FROM monthly_pools WHERE chit_id = ?", [chitId]);
     await connection.query("DELETE FROM payments WHERE chit_id = ?", [chitId]);
+    const [pendingInvitations]=await connection.query("SELECT * FROM chit_invitations WHERE chit_id=? AND status='PENDING'",[chitId]);
+    for(const invitation of pendingInvitations)await require('./membershipController').resolveInvitation(connection,chit,invitation,'CANCELLED');
     await connection.query("DELETE FROM chit_invitations WHERE chit_id = ?", [chitId]);
     await connection.query("DELETE FROM chit_member_slots WHERE chit_id = ?", [chitId]);
     await connection.query("DELETE FROM chit_members WHERE chit_id = ?", [chitId]);
@@ -258,14 +280,13 @@ const getInvitations = async (req, res) => {
     const userId = req.user?.id;
     if (!userId) return res.status(401).json({ message: "Unauthorized" });
 
-    const [[user]] = await dbPromise.query("SELECT * FROM users WHERE user_id = ?", [userId]);
-
     const [rows] = await dbPromise.query(
       `
         SELECT 
           ci.invitation_id, 
           ci.invitation_token,
           ci.status,
+          ci.expires_at,
           ci.created_at as invited_at,
           c.chit_id,
           c.group_name,
@@ -280,11 +301,11 @@ const getInvitations = async (req, res) => {
         FROM chit_invitations ci
         JOIN chits c ON c.chit_id = ci.chit_id
         JOIN users u ON u.user_id = c.admin_id
-        LEFT JOIN chit_member_slots cms ON cms.chit_id = c.chit_id AND (cms.member_id = ? OR cms.invitee_phone = ? OR cms.invitee_email = ?)
-        WHERE (ci.user_id = ? OR ci.invitee_phone = ? OR ci.invitee_email = ?) AND ci.status = 'PENDING'
+        LEFT JOIN chit_member_slots cms ON cms.chit_id = c.chit_id AND cms.member_id = ci.user_id AND cms.invitation_token = ci.invitation_token
+        WHERE ci.user_id = ? AND ci.status = 'PENDING' AND ci.expires_at > NOW()
         ORDER BY ci.created_at DESC
       `,
-      [userId, user.phone, user.email, userId, user.phone, user.email]
+      [userId]
     );
 
     return res.status(200).json(rows);

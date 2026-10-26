@@ -5,17 +5,17 @@ const profileController = require("../controllers/profileController");
 const kycController = require("../controllers/kycController");
 const { getMemberVerificationStatus } = require("../controllers/kycAdminController");
 
-const multer = require("multer");
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024 }, // 2MB limit
-});
+const { avatarUpload, createAvatarRateLimiter } = require("../middleware/avatarUpload");
+const avatarRateLimiter = createAvatarRateLimiter(require("../db").promise());
 
 // Member & Shared Profile Routes
 router.get("/", authMiddleware, profileController.getProfile);
 router.put("/", authMiddleware, profileController.updateProfile);
-router.post("/avatar", authMiddleware, upload.single("avatar"), profileController.uploadAvatar);
-router.delete("/avatar", authMiddleware, profileController.deleteAvatar);
+router.post('/phone-verification', authMiddleware, require('../controllers/securityController').requireRecentConfirmation, require('../controllers/phoneVerificationController').request);
+router.post('/phone-verification/confirm', authMiddleware, require('../controllers/phoneVerificationController').confirm);
+router.get("/avatar", authMiddleware, profileController.getAvatar);
+router.post("/avatar", authMiddleware, avatarRateLimiter, avatarUpload, profileController.uploadAvatar);
+router.delete("/avatar", authMiddleware, avatarRateLimiter, profileController.deleteAvatar);
 
 // Provider-Independent Digital KYC Routes
 router.post("/kyc/initiate", authMiddleware, kycController.initiateKycSession);
@@ -41,7 +41,7 @@ router.post("/deactivate", authMiddleware, profileController.deactivateAccount);
 
 // Admin-Only Profile Routes
 router.get("/settlement-account", authMiddleware, requireRole("ADMIN"), profileController.getAdminSettlementAccount);
-router.put("/settlement-account", authMiddleware, requireRole("ADMIN"), profileController.updateAdminSettlementAccount);
+router.put("/settlement-account", authMiddleware, requireRole("ADMIN"), require('../controllers/securityController').requireRecentConfirmation, profileController.updateAdminSettlementAccount);
 
 router.get("/chit-defaults", authMiddleware, requireRole("ADMIN"), profileController.getAdminChitDefaults);
 router.put("/chit-defaults", authMiddleware, requireRole("ADMIN"), profileController.updateAdminChitDefaults);

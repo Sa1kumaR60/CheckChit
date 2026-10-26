@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { deleteChit, getChitDetails, inviteMember, releasePayout, setGroupCommission } from "../api/chitApi";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { deleteChit, getChitDetails, inviteMember, previewFixedPayout, releasePayout, setGroupCommission } from "../api/chitApi";
 import ReserveSettlement from "../components/ReserveSettlement";
 import { getRole } from "../utils/authStorage";
 import MemberVerificationLookup from "../components/MemberVerificationLookup";
+import GroupChat from '../components/GroupChat';
+import InvitationHistory from '../components/InvitationHistory';
+import { useLanguage } from '../languageContext';
 
 function ChitDetailsPage() {
+  const {t}=useLanguage();
+  const [search,setSearch]=useSearchParams();
+  const chatOpen=search.get('tab')==='chat';
   const navigate = useNavigate();
   const { chitId } = useParams();
   const role = getRole();
@@ -15,6 +21,7 @@ function ChitDetailsPage() {
   const [inviteLoading, setInviteLoading] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [releasingMonth, setReleasingMonth] = useState(null);
+  const [payoutReview,setPayoutReview]=useState(null);
   const [successMessage, setSuccessMessage] = useState("");
   const [commissionDraft, setCommissionDraft] = useState("");
   const [commissionLoading, setCommissionLoading] = useState(false);
@@ -54,24 +61,20 @@ function ChitDetailsPage() {
     return () => window.removeEventListener("focus", loadDetails);
   }, [loadDetails]);
 
-  const handleReleasePayout = async (payout) => {
-    const commissionText = payout.commission_amount > 0
-      ? monthlyCommission ? ` The gross payout is ₹${money(payout.gross_payout_amount)}, including ₹${money(payout.commission_amount)} commission to your admin wallet.`
-        : ` Also credit the one-time group commission of ₹${money(payout.commission_amount)} to your admin wallet.` : "";
-    if (!window.confirm(`Release ₹${money(payout.payout_amount)} to ${payout.member_name} for Month ${payout.month_number}?${commissionText}`)) return;
-    setReleasingMonth(payout.month_number);
-    setErrorMessage("");
-    setSuccessMessage("");
+  const handleReviewPayout = async (payout) => {
+    setReleasingMonth(payout.month_number);setErrorMessage('');setSuccessMessage('');setPayoutReview(null);
+    try {setPayoutReview(await previewFixedPayout(chitId,payout.month_number));}
+    catch(error){setErrorMessage(error.response?.data?.message||'Unable to review payout.');}
+    finally{setReleasingMonth(null);}
+  };
+  const handleReleasePayout = async () => {
+    setReleasingMonth(payoutReview.installment_number);setErrorMessage('');setSuccessMessage('');
     try {
-      await releasePayout(chitId, payout.month_number);
-      await loadDetails();
-      setSuccessMessage(`Payout of ₹${money(payout.payout_amount)} released to ${payout.member_name}'s wallet.${payout.commission_amount > 0 ? ` Admin commission of ₹${money(payout.commission_amount)} credited to your wallet.` : ""}`);
-    } catch (error) {
-      await loadDetails();
-      setErrorMessage(error.response?.data?.message || "Unable to release this payout.");
-    } finally {
-      setReleasingMonth(null);
-    }
+      const result=await releasePayout(chitId,payoutReview.installment_number,payoutReview.preview_token);
+      setPayoutReview(null);await loadDetails();
+      setSuccessMessage(`Simulated payout: ₹${money(result.payout.amount)} credited after ₹${money(result.payout.withheld)} in dues and fines. No bank transfer was made.`);
+    } catch(error){setPayoutReview(null);await loadDetails();setErrorMessage(error.response?.data?.message||'Unable to release payout.');}
+    finally{setReleasingMonth(null);}
   };
 
   const handleSaveCommission = async (event) => {
@@ -163,12 +166,14 @@ function ChitDetailsPage() {
         <div className="nav-brand">🪙 Smart Chit Fund</div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate(role === "ADMIN" ? "/admin" : "/member")}>
-            Dashboard
+            {t("Dashboard")}
           </button>
         </div>
       </nav>
 
       <div className="glass-container">
+        <div className="comm-tabs"><button className={`btn ${chatOpen?'btn-secondary':'btn-primary'}`} onClick={()=>setSearch({})}>{t('Group details')}</button><button className={`btn ${chatOpen?'btn-primary':'btn-secondary'}`} onClick={()=>setSearch({tab:'chat'})}>{t('Chat & Updates')}</button></div>
+        {chatOpen ? <GroupChat key={chitId} chitId={chitId}/> : <>
         {/* Header Title */}
         <div className="view-header">
           <div className="view-title-area">
@@ -280,18 +285,18 @@ function ChitDetailsPage() {
                   <table className="modern-table">
                     <thead>
                       <tr>
-                        <th>Month</th><th>Member</th>{monthlyCommission && <th>Gross Payout</th>}<th>{monthlyCommission ? "Net Member Payout" : "Payout Amount"}</th><th>Month Collection</th><th>Payout Status</th>
+                        <th>{t("Month")}</th><th>{t("Member")}</th>{monthlyCommission && <th>Gross Payout</th>}<th>{monthlyCommission ? "Net Member Payout" : "Payout Amount"}</th><th>Month Collection</th><th>Payout Status</th>
                         {showsCommission && <th>{(monthlyCommission || reserveCommission) ? "Monthly Commission" : "Group Commission"}</th>}
-                        {role === "ADMIN" && <th className="text-right">Action</th>}
+                        {role === "ADMIN" && <th className="text-right">{t("Action")}</th>}
                       </tr>
                     </thead>
                     <tbody>
                       {details.payouts.schedule.map((payout) => (
                         <tr key={payout.month_number}>
-                          <td data-label="Month"><span>Month {payout.month_number}</span></td>
+                          <td data-label="Month"><span>{t("Month")} {payout.month_number}</span></td>
                           <td data-label="Member"><strong>{payout.member_name || "Unassigned"}</strong></td>
                           {monthlyCommission && <td data-label="Gross Payout"><span>₹{money(payout.gross_payout_amount)}</span></td>}
-                          <td data-label="Payout Amount"><span>₹{money(payout.payout_amount)}</span></td>
+                          <td data-label="Payout Amount"><span>₹{money(payout.payout_amount)}</span>{payout.status==='RELEASED'&&<small> Wallet credit: ₹{money(payout.net_payout)}; dues deducted: ₹{money(payout.withheld)}</small>}</td>
                           <td data-label="Month Collection"><span>₹{money(payout.collected_amount)}</span></td>
                           <td data-label="Payout Status">
                             <span className={`badge ${payout.status === "RELEASED" ? "badge-success" : "badge-warning"}`}>
@@ -303,9 +308,9 @@ function ChitDetailsPage() {
                           {role === "ADMIN" && (
                             <td className="text-right payout-action">
                               {payout.status !== "RELEASED" && (
-                                <button className="btn btn-primary" disabled={!payout.can_release || releasingMonth !== null}
-                                  onClick={() => handleReleasePayout(payout)}>
-                                  {releasingMonth === payout.month_number ? "Releasing..." : "Release Payout"}
+                                <button className="btn btn-primary" disabled={!payout.can_review || releasingMonth !== null}
+                                  onClick={() => handleReviewPayout(payout)}>
+                                  {releasingMonth === payout.month_number ? "Please wait..." : "Review Payout"}
                                 </button>
                               )}
                             </td>
@@ -317,6 +322,18 @@ function ChitDetailsPage() {
                 </div>
               </section>
             )}
+
+            {payoutReview&&role==='ADMIN'&&Number(payoutReview.chit_id)===Number(chitId)&&<section className="glass-card">
+              <h2>Review Month {payoutReview.installment_number} payout</h2>
+              <p>Simulation only: this credits local wallets. No bank transfer is made.</p>
+              <p>Configured member payout: ₹{money(payoutReview.configured_payout)}. Dues and fines deducted: ₹{money(payoutReview.withheld)}. Member receives: <strong>₹{money(payoutReview.net_payout)}</strong>.</p>
+              <p>Dues remaining: ₹{money(payoutReview.remaining_dues)}. Commission released now: ₹{money(payoutReview.commission)}. {reserveCommission&&'Reserve commissions retain their existing schedule and final review.'}</p>
+              <p>Admin funding required: <strong>₹{money(payoutReview.admin_funding)}</strong>. This is debited from your available wallet and repaid from later group collections.</p>
+              <table className="data-table"><thead><tr><th>Installment</th><th>Principal deducted</th><th>Fine deducted</th><th>Result</th></tr></thead><tbody>{payoutReview.deductions.map(d=><tr key={d.installment_number}><td>{d.installment_number}</td><td>₹{money(d.principal)}</td><td>₹{money(d.fine)}</td><td>{d.cleared?'Cleared':'Partly paid'}</td></tr>)}</tbody></table>
+              {!payoutReview.can_release&&<p role="alert">Your available wallet cannot cover this shortfall.</p>}
+              <button className="btn btn-primary" disabled={!payoutReview.can_release||releasingMonth!==null} onClick={handleReleasePayout}>Confirm simulated payout</button>
+              <button className="btn btn-secondary" disabled={releasingMonth!==null} onClick={()=>setPayoutReview(null)}>Cancel</button>
+            </section>}
 
             {reserveCommission && role === "ADMIN" && <ReserveSettlement chitId={chitId} closed={details.chit.status === "CLOSED"} transferred={details.payouts.final_balance_transferred} onClosed={loadDetails} />}
             {/* Fixed Slots Schedule (if Fixed Chit) */}
@@ -331,7 +348,7 @@ function ChitDetailsPage() {
                         <th>Claimed Member Name</th>
                         <th>Invited Phone / Email</th>
                         <th>Token</th>
-                        <th className="text-right">Status</th>
+                        <th className="text-right">{t("Status")}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -398,11 +415,11 @@ function ChitDetailsPage() {
                     <table className="modern-table">
                       <thead>
                         <tr>
-                          <th>Name</th>
+                          <th>{t("Name")}</th>
                           <th>Phone</th>
-                          {role === "ADMIN" && <th>Identity verification</th>}
+                          {role === "ADMIN" && <th>{t("Identity verification")}</th>}
                           <th>{details.chit.type === "FIXED" ? "Payout Position" : "Auction Winner?"}</th>
-                          <th className="text-right">Status</th>
+                          <th className="text-right">{t("Status")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -413,7 +430,7 @@ function ChitDetailsPage() {
                             {role === "ADMIN" && <td>{member.kyc_verified ? member.kyc_simulated ? "Simulation passed" : "Verified" : "Not verified"}</td>}
                             <td>
                               {details.chit.type === "FIXED" ? (
-                                <span className="badge badge-primary">Month {member.assigned_month || "-"}</span>
+                                <span className="badge badge-primary">{t("Month")} {member.assigned_month || "-"}</span>
                               ) : member.has_won_auction ? (
                                 <span className="badge badge-success">Won Payout</span>
                               ) : (
@@ -429,59 +446,23 @@ function ChitDetailsPage() {
                 )}
               </div>
 
-              {/* Auction preview calculator */}
               {details.chit.type !== "FIXED" && <div className="glass-card">
-                <h2 className="mb-4">Monthly Pool Estimator</h2>
-                <p style={{ color: "var(--text-secondary)", fontSize: "0.85rem", marginBottom: "1rem" }}>
-                  Based on the latest collected monthly pool. Theoretical chit value is not used for payout.
-                </p>
-
-                {details.cashflow_preview ? (
-                  <div className="calculator-preview">
-                    <div className="preview-row">
-                      <span>Collected Amount:</span>
-                      <strong>₹{Number(details.cashflow_preview.collectedAmount).toLocaleString("en-IN")}</strong>
-                    </div>
-                    <div className="preview-row">
-                      <span>Paid Members:</span>
-                      <strong>{details.cashflow_preview.paidMemberCount}</strong>
-                    </div>
-                    <div className="preview-row">
-                      <span>Commission:</span>
-                      <strong>₹{Number(details.cashflow_preview.adminCommissionAmount).toLocaleString("en-IN")}</strong>
-                    </div>
-                    <div className="preview-row">
-                      <span>Reserve:</span>
-                      <strong>₹{Number(details.cashflow_preview.reserveAmount).toLocaleString("en-IN")}</strong>
-                    </div>
-                    <div className="preview-row total">
-                      <span>Safe Winner Payout at 5% Discount:</span>
-                      <span style={{ color: "var(--success)" }}>
-                        ₹{Number(details.cashflow_preview.winnerPayout).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                    <div className="preview-row total" style={{ borderTop: "none", paddingTop: 0 }}>
-                      <span>Dividend per paid eligible member:</span>
-                      <span style={{ color: "var(--accent)" }}>
-                        + ₹{Number(details.cashflow_preview.distributionPerMember).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="alert alert-info">
-                    No monthly collection pool exists yet. Member payments will create installment pools automatically.
-                  </div>
-                )}
+                <h2>Auction prize</h2>
+                <p>Highest rupee discount wins. The prize before dues and fines is the chit value minus the winning discount.</p>
+                <p>Opening bid: {money(Number(details.chit.chit_value)*Number(details.chit.admin_commission_rate))} INR.</p>
+                <p>Declaring a winner does not release money. Commission, dividends and dues are settled in the payout step.</p>
+                <button className="btn btn-primary" onClick={()=>navigate('/auctions')}>View auctions</button>
               </div>}
 
             </div>
 
+            {role === 'ADMIN' && <InvitationHistory chitId={chitId} onChange={loadDetails}/>}
             {/* Split Section 2: Payments + Completed Auctions */}
             <div style={{ display: "grid", gridTemplateColumns: details.chit.type === "FIXED" ? "minmax(0, 1fr)" : "1.2fr 1fr", gap: "2rem" }}>
               
               {/* Payment ledger */}
               <div className="glass-card">
-                <h2 className="mb-4">Installment Payments Ledger</h2>
+                <h2 className="mb-4">{t("Installment Payments Ledger")}</h2>
                 {details.payments.length === 0 ? (
                   <div className="text-center" style={{ padding: "2.5rem 0" }}>
                     <p style={{ color: "var(--text-muted)" }}>No payments recorded for this chit group yet.</p>
@@ -491,17 +472,17 @@ function ChitDetailsPage() {
                     <table className="modern-table">
                       <thead>
                         <tr>
-                          <th>Member</th>
-                          <th>Installment</th>
-                          <th>Amount Paid</th>
-                          <th className="text-right">Status</th>
+                          <th>{t("Member")}</th>
+                          <th>{t("Installment")}</th>
+                          <th>{t("Amount Paid")}</th>
+                          <th className="text-right">{t("Status")}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {details.payments.map((payment) => (
                           <tr key={payment.payment_id}>
                             <td><strong>{payment.member_name}</strong></td>
-                            <td>Month <code>#{payment.installment_number}</code></td>
+                            <td>{t("Month")} <code>#{payment.installment_number}</code></td>
                             <td>₹{Number(payment.amount_paid).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</td>
                             <td className="text-right">{getStatusBadge(payment.payment_status)}</td>
                           </tr>
@@ -524,16 +505,16 @@ function ChitDetailsPage() {
                     <table className="modern-table">
                       <thead>
                         <tr>
-                          <th>Month</th>
-                          <th>Winner Name</th>
+                          <th>{t("Month")}</th>
+                          <th>{t("Winner Name")}</th>
                           <th>Discount</th>
-                          <th className="text-right">Status</th>
+                          <th className="text-right">{t("Status")}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {details.auctions.map((auction) => (
                           <tr key={auction.auction_id}>
-                            <td>Month <code>#{auction.installment_number}</code></td>
+                            <td>{t("Month")} <code>#{auction.installment_number}</code></td>
                             <td>
                               {auction.winner_name ? (
                                 <strong>{auction.winner_name}</strong>
@@ -561,6 +542,7 @@ function ChitDetailsPage() {
 
           </div>
         )}
+        </>}
       </div>
     </div>
   );

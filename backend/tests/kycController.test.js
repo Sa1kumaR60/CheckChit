@@ -29,6 +29,7 @@ function harness({ session: patch = {}, failAudit = false, duplicate = false, pr
       const statement = sql.replace(/\s+/g, " ").trim();
       queries.push({ statement, args });
       if (statement.startsWith("SELECT user_id, account_status FROM users")) return [[{ user_id: 1, account_status: "ACTIVE" }]];
+      if (statement.startsWith('SELECT preferred_language, phone')) return [[{preferred_language:'en',is_phone_verified:0,routine_sms:1}]];
       if (statement.startsWith("SELECT * FROM kyc_verification_sessions")) return [[structuredClone(data.session)]];
       if (statement.startsWith("SELECT * FROM user_kyc")) return [[structuredClone(data.kyc)]];
       if (statement.startsWith("SELECT user_id, identity_hash FROM kyc_identity_claims")) {

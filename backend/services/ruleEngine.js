@@ -136,7 +136,7 @@ function generateFinancialSimulation({ type, chitValue, durationMonths, totalMem
   const monthProjections = [];
 
   for (let month = 1; month <= duration; month++) {
-    const customRule = monthlyRules.find((r) => Number(r.month_number) === month) || {};
+
 
     if (type === 'FIXED') {
       monthProjections.push({
@@ -149,27 +149,17 @@ function generateFinancialSimulation({ type, chitValue, durationMonths, totalMem
         estimatedDividend: 0,
       });
     } else {
-      // AUCTION CHIT projection based on rules or defaults
-      const winnerPays = customRule.winner_pays_amount ? Number(customRule.winner_pays_amount) : baseInstallment;
-      const nonWinnerPays = customRule.non_winner_pays_amount ? Number(customRule.non_winner_pays_amount) : baseInstallment * 0.9;
-      const minDiscount = customRule.min_discount ? Number(customRule.min_discount) : chitVal * 0.05;
-      const maxDiscount = customRule.max_discount ? Number(customRule.max_discount) : chitVal * 0.30;
-
-      const estimatedDiscount = (minDiscount + maxDiscount) / 2;
-      const estimatedDividendPerMember = Math.max(0, (estimatedDiscount - monthlyCommission) / (members - 1));
-      const totalExpectedCollection = winnerPays + nonWinnerPays * (members - 1);
-
+      const commission = chitVal * Number(commissionRate);
       monthProjections.push({
         monthNumber: month,
-        expectedWinnerPays: Number(winnerPays.toFixed(2)),
-        expectedNonWinnerPays: Number(nonWinnerPays.toFixed(2)),
-        minDiscountAllowed: Number(minDiscount.toFixed(2)),
-        maxDiscountAllowed: Number(maxDiscount.toFixed(2)),
-        estimatedWinningDiscount: Number(estimatedDiscount.toFixed(2)),
-        estimatedDividend: Number(estimatedDividendPerMember.toFixed(2)),
-        expectedCollection: Number(totalExpectedCollection.toFixed(2)),
-        adminCommission: Number(monthlyCommission.toFixed(2)),
-        payoutAmount: Number((chitVal - estimatedDiscount).toFixed(2)),
+        expectedWinnerPays: Number(baseInstallment.toFixed(2)),
+        expectedNonWinnerPays: Number(baseInstallment.toFixed(2)),
+        minDiscountAllowed: Number(commission.toFixed(2)),
+        estimatedWinningDiscount: Number(commission.toFixed(2)),
+        estimatedDividend: 0,
+        expectedCollection: Number((baseInstallment * members).toFixed(2)),
+        adminCommission: Number(commission.toFixed(2)),
+        payoutAmount: Number((chitVal - commission).toFixed(2)),
       });
     }
   }

@@ -2,7 +2,7 @@ const db = require("../db");
 const { releaseFixedPayout } = require("../utils/fixedChitPayouts");
 const { setLegacyGroupCommission } = require("../utils/groupCommission");
 
-const releasePayout = async (req, res) => {
+const payoutHandler = previewOnly => async (req, res) => {
   if (req.user?.role !== "ADMIN") return res.status(403).json({ message: "Only admins can release payouts" });
   let connection;
   try {
@@ -12,9 +12,10 @@ const releasePayout = async (req, res) => {
       chitId: req.params.chitId,
       installmentNumber: req.params.installmentNumber,
       adminId: req.user.id,
+      previewOnly, reviewToken: req.body?.preview_token || "",
     });
     await connection.commit();
-    return res.status(201).json({ message: "Payout released to the member's wallet successfully.", payout });
+    return previewOnly ? res.json(payout) : res.status(201).json({ message: "Simulated payout released to the member wallet. No bank transfer was made.", payout });
   } catch (error) {
     if (connection) await connection.rollback();
     return res.status(error.code === "ER_DUP_ENTRY" ? 409 : error.status || 500).json({
@@ -46,4 +47,4 @@ const setGroupCommission = async (req, res) => {
   }
 };
 
-module.exports = { releasePayout, setGroupCommission };
+module.exports = { releasePayout: payoutHandler(false), previewPayout: payoutHandler(true), setGroupCommission };

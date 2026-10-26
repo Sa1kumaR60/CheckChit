@@ -56,10 +56,6 @@ function ForgotPassword() {
 
       if (res.dev_otp) {
         setDevOtp(res.dev_otp);
-      } else if (!isEmail && process.env.NODE_ENV !== 'production') {
-        setInfoMessage(
-          `No registered user found for '${identifier.trim()}'. Try entering a registered test phone: 9876543210 or 9876543211.`
-        );
       }
 
       if (res.dev_link) setDevLink(res.dev_link);

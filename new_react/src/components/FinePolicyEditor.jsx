@@ -1,0 +1,7 @@
+export default function FinePolicyEditor({value,onChange}) {
+ const change=(i,key,v)=>onChange({...value,blocks:value.blocks.map((b,n)=>n===i?{...b,[key]:v}:b)});
+ return <section className="glass-card"><h3>Installment fines</h3><p>No fine through the 15th. Blocks apply from the 16th until month end. Each amount replaces the previous block amount.</p>
+ {value.blocks.map((b,i)=><div className="grid-2" key={i}><label>Block {i+1}: days<input className="form-input" type="number" min="1" max="16" step="1" value={b.days} onChange={e=>change(i,'days',e.target.value)}/></label><label>Fine (INR)<input className="form-input" type="number" min="0" step="0.01" value={b.amount} onChange={e=>change(i,'amount',e.target.value)}/></label></div>)}
+ <p>Block lengths must total 16 days. Shorter months use only their available days.</p><button type="button" className="btn btn-secondary" onClick={()=>onChange({...value,blocks:[...value.blocks,{days:1,amount:0}]})}>Add block</button>{value.blocks.length>1&&<button type="button" className="btn btn-secondary" onClick={()=>onChange({...value,blocks:value.blocks.slice(0,-1)})}>Remove last block</button>}
+ <label>Fine per overdue month (INR)<input className="form-input" type="number" min="0" step="0.01" value={value.monthly_amount} onChange={e=>onChange({...value,monthly_amount:e.target.value})}/></label><p>From the next month, this replaces the block fine and increases by the same amount each month, separately for every missed installment.</p></section>;
+}

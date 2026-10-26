@@ -1,9 +1,11 @@
+import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
 import { loginUser } from "../api/authApi";
 import { useNavigate } from "react-router-dom";
 import { getRole, getToken, saveAuthSession } from "../utils/authStorage";
 
 function Login() {
+  const {t}=useLanguage();
   const navigate = useNavigate();
 
   const [form, setForm] = useState({
@@ -88,7 +90,7 @@ function Login() {
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label" htmlFor="phone">Phone Number</label>
+            <label className="form-label" htmlFor="phone">{t("Phone Number")}</label>
             <input
               id="phone"
               name="phone"
@@ -102,7 +104,7 @@ function Login() {
           </div>
 
           <div className="form-group">
-            <label className="form-label" htmlFor="password">Password</label>
+            <label className="form-label" htmlFor="password">{t("Password")}</label>
             <input
               id="password"
               name="password"

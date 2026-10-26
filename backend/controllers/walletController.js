@@ -21,9 +21,13 @@ const getWalletDetails = async (req, res) => {
       [wallet.wallet_id]
     );
 
+    const [transfers] = await dbPromise.query('SELECT transfer_id,destination,recipient_name,amount,fee,status,provider_reference,created_at FROM wallet_transfers WHERE user_id=? ORDER BY created_at DESC LIMIT 100', [userId]);
+    const [funding] = await dbPromise.query('SELECT order_id,amount,status,created_at FROM wallet_funding_orders WHERE user_id=? ORDER BY created_at DESC LIMIT 100',[userId]);
     return res.status(200).json({
       wallet,
       transactions,
+      transfers,
+      funding,
     });
   } catch (error) {
     return res.status(500).json({ message: error.message });
@@ -31,6 +35,9 @@ const getWalletDetails = async (req, res) => {
 };
 
 const addFunds = async (req, res) => {
+  if (process.env.NODE_ENV === 'production' || process.env.WALLET_TEST_CREDITS !== 'true' || process.env.KYC_PROVIDER !== 'MOCK') {
+    return res.status(503).json({ message: 'Online wallet funding is not available yet. No funds have been added.' });
+  }
   try {
     const userId = req.user?.id;
     const { amount, description = "Added funds to wallet" } = req.body;
@@ -39,7 +46,7 @@ const addFunds = async (req, res) => {
       return res.status(401).json({ message: "Unauthorized" });
     }
 
-    if (!amount || amount <= 0) {
+    if (!/^[1-9]\d{0,6}(\.\d{1,2})?$/.test(String(amount))) {
       return res.status(400).json({ message: "Invalid amount" });
     }
 

@@ -1,11 +1,11 @@
+import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
+import ProfilePhoto from "../components/ProfilePhoto";
 import KycVerificationPanel from "../components/KycVerificationPanel";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   getProfile,
   updateProfile,
-  uploadAvatar,
-  deleteAvatar,
   getKycStatus,
   getNotificationPreferences,
   updateNotificationPreferences,
@@ -21,6 +21,7 @@ import {
 import { clearAuthSession } from "../utils/authStorage";
 
 function ProfilePage() {
+  const {t}=useLanguage();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const [userProfile, setUserProfile] = useState(null);
@@ -33,9 +34,6 @@ function ProfilePage() {
 
   // Form States
   const [name, setName] = useState("");
-  const [avatarFile, setAvatarFile] = useState(null);
-  const [avatarPreview, setAvatarPreview] = useState(null);
-  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   // Notification preferences
   const [notifPrefs, setNotifPrefs] = useState({
@@ -107,63 +105,6 @@ function ProfilePage() {
   useEffect(() => {
     loadData();
   }, []);
-
-  const handleAvatarSelect = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const validMimes = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
-    if (!validMimes.includes(file.type)) {
-      alert("Invalid image format. Please select a JPEG, PNG, or WEBP image.");
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      alert("File size exceeds 2MB limit.");
-      return;
-    }
-    setAvatarFile(file);
-    const objectUrl = URL.createObjectURL(file);
-    setAvatarPreview(objectUrl);
-  };
-
-  const handleCancelAvatarSelect = () => {
-    if (avatarPreview) {
-      URL.revokeObjectURL(avatarPreview);
-    }
-    setAvatarFile(null);
-    setAvatarPreview(null);
-  };
-
-  const handleSaveAvatar = async () => {
-    if (!avatarFile) return;
-    setUploadingAvatar(true);
-    try {
-      const formData = new FormData();
-      formData.append("avatar", avatarFile);
-      const res = await uploadAvatar(formData);
-      setMessage({ type: "success", text: res.message || "Profile photo updated successfully!" });
-      handleCancelAvatarSelect();
-      loadData();
-    } catch (err) {
-      setMessage({ type: "danger", text: err.response?.data?.message || "Failed to upload profile photo." });
-    } finally {
-      setUploadingAvatar(false);
-    }
-  };
-
-  const handleDeleteAvatar = async () => {
-    if (!window.confirm("Are you sure you want to remove your profile photo?")) return;
-    setUploadingAvatar(true);
-    try {
-      const res = await deleteAvatar();
-      setMessage({ type: "success", text: res.message || "Profile photo removed." });
-      handleCancelAvatarSelect();
-      loadData();
-    } catch (err) {
-      setMessage({ type: "danger", text: err.response?.data?.message || "Failed to remove profile photo." });
-    } finally {
-      setUploadingAvatar(false);
-    }
-  };
 
   const handleUpdatePersonal = async (e) => {
     e.preventDefault();
@@ -248,7 +189,7 @@ function ProfilePage() {
             ← Dashboard
           </button>
           <button className="btn btn-danger" onClick={() => { clearAuthSession(); navigate("/"); }}>
-            Logout
+            {t("Logout")}
           </button>
         </div>
       </nav>
@@ -256,25 +197,7 @@ function ProfilePage() {
       <div className="glass-container">
         {/* Profile Banner */}
         <div className="glass-card mb-8" style={{ display: "flex", alignItems: "center", gap: "1.5rem", flexWrap: "wrap" }}>
-          <div style={{
-            width: "80px",
-            height: "80px",
-            borderRadius: "50%",
-            background: "var(--primary)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: "2.5rem",
-            color: "#fff",
-            overflow: "hidden",
-            flexShrink: 0
-          }}>
-            {(avatarPreview || userProfile?.avatarUrl) ? (
-              <img src={avatarPreview || userProfile.avatarUrl} alt="Avatar" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-            ) : (
-              userProfile?.name?.charAt(0) || "U"
-            )}
-          </div>
+          <ProfilePhoto user={userProfile} onChange={avatarUrl => setUserProfile(current => ({ ...current, avatarUrl }))} />
           <div style={{ flex: 1 }}>
             <h1 style={{ margin: 0, fontSize: "1.75rem" }}>{userProfile?.name}</h1>
             <p style={{ color: "var(--text-secondary)", margin: "0.25rem 0" }}>
@@ -288,58 +211,7 @@ function ProfilePage() {
             </div>
           </div>
 
-          {/* Profile Photo Controls */}
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem", alignItems: "flex-end" }}>
-            <input
-              type="file"
-              id="avatarFileInput"
-              accept="image/jpeg,image/jpg,image/png,image/webp"
-              onChange={handleAvatarSelect}
-              style={{ display: "none" }}
-            />
-            
-            <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-              {!avatarFile ? (
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => document.getElementById("avatarFileInput").click()}
-                  disabled={uploadingAvatar}
-                >
-                  📷 {userProfile?.avatarUrl ? "Change Photo" : "Upload Photo"}
-                </button>
-              ) : (
-                <>
-                  <button
-                    className="btn btn-primary"
-                    onClick={handleSaveAvatar}
-                    disabled={uploadingAvatar}
-                  >
-                    {uploadingAvatar ? "Saving..." : "Save Photo"}
-                  </button>
-                  <button
-                    className="btn btn-secondary"
-                    onClick={handleCancelAvatarSelect}
-                    disabled={uploadingAvatar}
-                  >
-                    Cancel
-                  </button>
-                </>
-              )}
 
-              {userProfile?.avatarUrl && !avatarFile && (
-                <button
-                  className="btn btn-danger"
-                  onClick={handleDeleteAvatar}
-                  disabled={uploadingAvatar}
-                >
-                  Remove Photo
-                </button>
-              )}
-            </div>
-            <span style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-              JPEG, PNG or WEBP (Max 2MB)
-            </span>
-          </div>
         </div>
 
         {message.text && <div className={`alert alert-${message.type} mb-6`}>{message.text}</div>}
@@ -351,18 +223,18 @@ function ProfilePage() {
           {isMember && <button className={`btn ${activeTab === "wallet" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("wallet")}>Wallet Summary</button>}
           {!isMember && <button className={`btn ${activeTab === "settlement" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("settlement")}>Settlement Account</button>}
           {!isMember && <button className={`btn ${activeTab === "defaults" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("defaults")}>Chit Defaults</button>}
-          <button className={`btn ${activeTab === "notifications" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("notifications")}>Notification Preferences</button>
-          <button className={`btn ${activeTab === "security" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("security")}>Security & Sessions</button>
-          <button className={`btn ${activeTab === "account" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("account")}>Account Management</button>
+          <button className={`btn ${activeTab === "notifications" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("notifications")}>{t("Notification Preferences")}</button>
+          <button className={`btn ${activeTab === "security" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("security")}>{t("Security & Sessions")}</button>
+          <button className={`btn ${activeTab === "account" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("account")}>{t("Account Management")}</button>
         </div>
 
         {/* TAB 1: Personal Info */}
         {activeTab === "personal" && (
           <div className="glass-card">
-            <h2 className="mb-4">Personal Information</h2>
+            <h2 className="mb-4">{t("Personal Information")}</h2>
             <form onSubmit={handleUpdatePersonal}>
               <div className="form-group mb-4">
-                <label className="form-label">Full Name</label>
+                <label className="form-label">{t("Full Name")}</label>
                 <input type="text" className="form-input" value={name} onChange={(e) => setName(e.target.value)} required />
               </div>
               <div className="form-group mb-4" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
@@ -450,25 +322,25 @@ function ProfilePage() {
           <div className="glass-card">
             <h2 className="mb-4">Notification Channel Preferences</h2>
             <div className="alert alert-accent mb-6">
-              🔒 <strong>Security Alert Policy:</strong> Critical security notices (password resets, device logouts, KYC updates) are mandatory and will always be delivered.
+              🔒 Security and transaction notices stay in your inbox. SMS needs a verified phone and a connected delivery service; delivery status appears with each notice.
             </div>
             <form onSubmit={handleUpdateNotifPrefs}>
               <div className="form-group mb-4">
                 <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                  <input type="checkbox" checked={!!notifPrefs.in_app_enabled} onChange={(e) => setNotifPrefs({ ...notifPrefs, in_app_enabled: e.target.checked ? 1 : 0 })} />
+                  <input type="checkbox" checked disabled />
                   In-App Notifications Enabled
                 </label>
               </div>
               <div className="form-group mb-4">
                 <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                  <input type="checkbox" checked={!!notifPrefs.email_enabled} onChange={(e) => setNotifPrefs({ ...notifPrefs, email_enabled: e.target.checked ? 1 : 0 })} />
-                  Email Notifications Enabled
+                  <input type="checkbox" checked={false} disabled />
+                  Email notifications (not connected)
                 </label>
               </div>
               <div className="form-group mb-4">
                 <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
                   <input type="checkbox" checked={!!notifPrefs.sms_enabled} onChange={(e) => setNotifPrefs({ ...notifPrefs, sms_enabled: e.target.checked ? 1 : 0 })} />
-                  SMS Alerts Enabled
+                  {t("Routine SMS reminders")}
                 </label>
               </div>
               <button type="submit" className="btn btn-primary">Save Channel Preferences</button>
@@ -482,6 +354,7 @@ function ProfilePage() {
             <h2 className="mb-4">Security & Device Sessions</h2>
 
             <div className="mb-6">
+              <button className="btn btn-secondary mb-4" onClick={() => navigate('/security')}>Phone verification & account security</button>
               <button className="btn btn-secondary mb-4" onClick={() => navigate("/forgot-password")}>Change Account Password</button>
             </div>
 

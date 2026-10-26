@@ -1,4 +1,5 @@
 import apiClient from "./client";
+import { confirmSensitiveAction } from '../utils/actionConfirmation';
 
 export const startAuction = async (payload) => {
   const response = await apiClient.post("/auctions/start", payload);
@@ -16,6 +17,6 @@ export const placeBid = async (auctionId, payload) => {
 };
 
 export const calculateAuctionResult = async (auctionId) => {
-  const response = await apiClient.post(`/auctions/${auctionId}/calculate`);
+  const response = await apiClient.post(`/auctions/${auctionId}/calculate`,{},{headers:{'X-Action-Confirmation':await confirmSensitiveAction()}});
   return response.data;
 };

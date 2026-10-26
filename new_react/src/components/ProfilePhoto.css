@@ -1,0 +1,21 @@
+.profile-photo { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.profile-avatar { border-radius: 50%; background: var(--primary, #635bff); color: white; display: flex; align-items: center; justify-content: center; font-size: 1.75rem; font-weight: 600; overflow: hidden; flex-shrink: 0; }
+.profile-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.profile-photo-controls { display: flex; flex-direction: column; gap: .5rem; }
+.photo-actions { display: flex; gap: .5rem; flex-wrap: wrap; justify-content: flex-end; }
+.profile-photo .photo-actions { justify-content: flex-start; }
+.photo-help { color: var(--text-secondary, #b9c0d1); font-size: .85rem; line-height: 1.5; }
+.photo-error { color: var(--danger, #ff8585); margin: .25rem 0; }
+.photo-notice { color: var(--success, #66dbb1); margin: .25rem 0; }
+.photo-dialog { width: min(440px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); box-sizing: border-box; overflow-y: auto; margin: auto; padding: 1.5rem; border: 1px solid var(--border-color, #434b64); border-radius: 20px; background: var(--bg-secondary, #151b2e); color: var(--text-primary, #fff); box-shadow: 0 20px 80px #0008; }
+.photo-dialog::backdrop { background: #050815b8; }
+.photo-dialog h2 { font-size: 1.25rem; margin: 0 0 .5rem; }
+.photo-crop-preview { position: relative; width: min(100%, 280px); aspect-ratio: 1; margin: 1rem auto; overflow: hidden; background: repeating-conic-gradient(#333 0% 25%, #222 0% 50%) 50% / 16px 16px; }
+.photo-crop-preview canvas { width: 100%; height: 100%; display: block; }
+.photo-circle-guide { position: absolute; inset: 0; border: 2px solid #ffffffd9; border-radius: 50%; box-shadow: 0 0 0 100px #0006; pointer-events: none; }
+.photo-adjustments { border: 0; padding: 0; margin: 1rem 0; display: grid; gap: .75rem; min-width: 0; }
+.photo-adjustments label { display: grid; gap: .25rem; font-size: .85rem; }
+.photo-adjustments input { width: 100%; accent-color: var(--primary, #635bff); }
+.photo-progress { display: grid; gap: .5rem; font-size: .85rem; margin-bottom: 1rem; }
+.photo-progress progress { width: 100%; accent-color: var(--primary, #635bff); }
+@media (max-width: 480px) { .photo-dialog { padding: 1rem; } .profile-photo { width: 100%; } }

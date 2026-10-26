@@ -1,8 +1,10 @@
+import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getMonthlyReports } from "../api/dashboardApi";
 
 function MonthlyReport() {
+  const {t}=useLanguage();
   const navigate = useNavigate();
   const [reports, setReports] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -30,7 +32,7 @@ function MonthlyReport() {
         <div className="nav-brand">🪙 Smart Chit Fund</div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate("/admin")}>
-            Admin Dashboard
+            {t("Admin Dashboard")}
           </button>
         </div>
       </nav>
@@ -84,7 +86,7 @@ function MonthlyReport() {
                           <strong>{report.group_name}</strong><br/>
                           <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Chit #{report.chit_id}</span>
                         </td>
-                        <td>Month {report.month_number}</td>
+                        <td>{t("Month")} {report.month_number}</td>
                         <td style={{ color: "var(--success)" }}>₹{Number(report.collected_amount).toLocaleString("en-IN")}</td>
                         <td style={{ color: report.pending_amount > 0 ? "var(--danger)" : "var(--text-muted)" }}>
                           ₹{Number(report.pending_amount).toLocaleString("en-IN")}

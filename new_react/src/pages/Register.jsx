@@ -1,8 +1,10 @@
+import {useLanguage} from '../languageContext';
 import { useState } from "react";
 import { registerUser } from "../api/authApi";
 import { useNavigate } from "react-router-dom";
 
 function Register() {
+  const {t}=useLanguage();
   const navigate = useNavigate();
 
   const [form, setForm] = useState({
@@ -68,7 +70,7 @@ function Register() {
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label" htmlFor="name">Full Name</label>
+            <label className="form-label" htmlFor="name">{t("Full Name")}</label>
             <input
               id="name"
               name="name"
@@ -83,7 +85,7 @@ function Register() {
 
           <div className="grid-2" style={{ gap: "1rem" }}>
             <div className="form-group">
-              <label className="form-label" htmlFor="phone">Phone Number</label>
+              <label className="form-label" htmlFor="phone">{t("Phone Number")}</label>
               <input
                 id="phone"
                 name="phone"
@@ -113,7 +115,7 @@ function Register() {
 
           <div className="grid-2" style={{ gap: "1rem" }}>
             <div className="form-group">
-              <label className="form-label" htmlFor="password">Password</label>
+              <label className="form-label" htmlFor="password">{t("Password")}</label>
               <input
                 id="password"
                 name="password"

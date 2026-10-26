@@ -24,6 +24,7 @@ export const saveAuthSession = ({ token, role, user }) => {
   localStorage.removeItem("token");
   localStorage.removeItem("role");
   localStorage.removeItem("user");
+  window.dispatchEvent(new Event('auth-changed'));
 };
 
 export const clearAuthSession = () => {
@@ -33,4 +34,5 @@ export const clearAuthSession = () => {
   localStorage.removeItem("token");
   localStorage.removeItem("role");
   localStorage.removeItem("user");
+  window.dispatchEvent(new Event('auth-changed'));
 };

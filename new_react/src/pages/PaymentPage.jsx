@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import {useLanguage} from '../languageContext';
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getChits, sendReminder } from "../api/chitApi";
 import { getPaymentStatus, makePayment } from "../api/paymentApi";
@@ -6,8 +7,10 @@ import { getWalletDetails } from "../api/walletApi";
 import { getRole } from "../utils/authStorage";
 
 function PaymentPage() {
+  const {t}=useLanguage();
   const navigate = useNavigate();
   const role = getRole();
+  const statusRequest = useRef(0);
   const [chits, setChits] = useState([]);
   const [selectedChitId, setSelectedChitId] = useState("");
   const [selectedChit, setSelectedChit] = useState(null);
@@ -17,14 +20,13 @@ function PaymentPage() {
   const [form, setForm] = useState({
     chit_id: "",
     installment_number: "",
-    payment_date: new Date().toISOString().split("T")[0],
     notes: "",
   });
 
   const selectedInstallment = paymentStatus?.installment_schedule?.find(
     (item) => Number(item.installment_number) === Number(form.installment_number)
   );
-  const selectedInstallmentAmount = Number(selectedInstallment?.amount_due || 0);
+  const selectedInstallmentAmount = Number(selectedInstallment?.total_payable || selectedInstallment?.amount_due || 0);
   const unpaidInstallments = paymentStatus?.summary?.unpaidInstallments || [];
   const hasNoRemainingDues = role === "MEMBER" && paymentStatus && unpaidInstallments.length === 0;
 
@@ -59,6 +61,9 @@ function PaymentPage() {
   }, [fetchWallet, loadChits, role]);
 
   const loadPaymentStatus = async (chitId) => {
+    const request = ++statusRequest.current;
+    setPaymentStatus(null);
+    setForm(current => ({ ...current, installment_number: "" }));
     if (!chitId) {
       setPaymentStatus(null);
       setSelectedChit(null);
@@ -69,13 +74,14 @@ function PaymentPage() {
       const chosen = chits.find((c) => String(c.chit_id) === String(chitId));
       setSelectedChit(chosen || null);
       const data = await getPaymentStatus(chitId);
+      if (request !== statusRequest.current) return;
       setPaymentStatus(data);
       if (role === "MEMBER") {
         const nextUnpaid = data.summary?.unpaidInstallments?.[0] || "";
         setForm((current) => ({ ...current, installment_number: nextUnpaid ? String(nextUnpaid) : "" }));
       }
     } catch {
-      setPaymentStatus(null);
+      if (request === statusRequest.current) setPaymentStatus(null);
     }
   };
 
@@ -91,13 +97,13 @@ function PaymentPage() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (!form.installment_number || !form.payment_date) {
-      alert("Please enter both the installment number and payment date.");
+    if (!form.installment_number) {
+      alert("Please select the oldest unpaid installment.");
       return;
     }
 
     if (hasNoRemainingDues) {
-      alert("All installments for this chit group are already paid.");
+      alert("No dues through the current month. Future installments become available in their month.");
       return;
     }
 
@@ -109,7 +115,7 @@ function PaymentPage() {
       return;
     }
 
-    if (!selectedInstallment || !unpaidInstallments.map(Number).includes(installmentNumber)) {
+    if (!selectedInstallment || installmentNumber !== Number(unpaidInstallments[0])) {
       alert("This installment is already paid or is not currently due.");
       return;
     }
@@ -134,6 +140,7 @@ function PaymentPage() {
     switch (status) {
       case "ACTIVE":
       case "PAID_ON_TIME":
+      case "PAID_EARLY":
       case "COMPLETED":
         return <span className="badge badge-success">{status.replace("_", " ")}</span>;
       case "DEFAULTER":
@@ -153,7 +160,7 @@ function PaymentPage() {
         <div className="nav-brand">🪙 Smart Chit Fund</div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate(role === "ADMIN" ? "/admin" : "/member")}>
-            Dashboard
+            {t("Dashboard")}
           </button>
         </div>
       </nav>
@@ -174,7 +181,7 @@ function PaymentPage() {
             <label className="form-label" htmlFor="payment-chit-select" style={{ fontSize: "1rem", textAlign: "center", display: "block", marginBottom: "0.5rem" }}>
               Select Chit Scheme to Examine
             </label>
-            <select id="payment-chit-select" className="form-select" value={selectedChitId} onChange={handleChitChange}>
+            <select id="payment-chit-select" className="form-select" value={selectedChitId} onChange={handleChitChange} disabled={loading}>
               <option value="">Choose an active chit group</option>
               {chits.map((chit) => (
                 <option key={chit.chit_id} value={chit.chit_id}>
@@ -237,7 +244,7 @@ function PaymentPage() {
 
                   {hasNoRemainingDues && (
                     <div className="alert alert-success" style={{ marginBottom: 0 }}>
-                      All dues are cleared for this chit group. No more installment payment is required.
+                      No dues through the current month. Any remaining installments become available when their month begins.
                     </div>
                   )}
 
@@ -257,34 +264,21 @@ function PaymentPage() {
                             required
                           >
                             <option value="">Select unpaid month</option>
-                            {unpaidInstallments.map((month) => {
+                            {unpaidInstallments.slice(0, 1).map((month) => {
                               const scheduleItem = paymentStatus?.installment_schedule?.find(
                                 (item) => Number(item.installment_number) === Number(month)
                               );
 
                               return (
                                 <option key={month} value={month}>
-                                  Month {month} - ₹{Number(scheduleItem?.amount_due || 0).toLocaleString("en-IN")}
+                                  {t("Month")} {month} - ₹{Number(scheduleItem?.amount_due || 0).toLocaleString("en-IN")}
                                 </option>
                               );
                             })}
                           </select>
                         </div>
 
-                        <div className="form-group">
-                          <label className="form-label" htmlFor="payment_date">Payment Date</label>
-                          <input
-                            id="payment_date"
-                            name="payment_date"
-                            type="date"
-                            className="form-input"
-                            value={form.payment_date}
-                            onChange={(event) =>
-                              setForm((current) => ({ ...current, payment_date: event.target.value }))
-                            }
-                            required
-                          />
-                        </div>
+
                       </div>
 
                       <div className="form-group mt-4">
@@ -306,7 +300,7 @@ function PaymentPage() {
                         <p style={{ fontSize: "0.85rem" }}>
                           Amount for selected month: <strong>₹{selectedInstallmentAmount.toLocaleString("en-IN")}</strong>
                           {selectedInstallment?.is_post_availing ? " (post-availing installment)." : "."}
-                          {" "}Payments made after their monthly due dates automatically attract a <strong>2% late fee penalty</strong>.
+                          {" "}The payment date is recorded automatically. The total includes the applicable fine. Pay the oldest unpaid month first.
                         </p>
                       </div>
 
@@ -339,8 +333,8 @@ function PaymentPage() {
                                 <th>Member Name</th>
                                 <th>Phone</th>
                                 <th>Unpaid Months</th>
-                                <th>Late Penalty</th>
-                                <th className="text-right">Action</th>
+                                <th>Penalties Paid</th>
+                                <th className="text-right">{t("Action")}</th>
                               </tr>
                             </thead>
                             <tbody>
@@ -417,6 +411,7 @@ function PaymentPage() {
                 {/* Financial Summary */}
                 <div className="glass-card">
                   <h2 className="mb-4">Personal Financial Overview</h2>
+                  <p>Calculation date: {paymentStatus.summary.effectiveDate}. Outstanding fines (INR): {Number(paymentStatus.summary.pendingFines || 0).toLocaleString("en-IN")}</p>
                   <div className="calculator-preview">
                     <div className="preview-row">
                       <span>On-Time Payments:</span>
@@ -437,7 +432,7 @@ function PaymentPage() {
                       </span>
                     </div>
                     <div className="preview-row total" style={{ borderTop: "none", paddingTop: 0 }}>
-                      <span>Accumulated Penalties:</span>
+                      <span>Penalties Already Paid:</span>
                       <span style={{ color: "var(--warning)" }}>
                         ₹{Number(paymentStatus.summary.penaltyTotal).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                       </span>
@@ -461,7 +456,7 @@ function PaymentPage() {
                             {getStatusBadge(p.payment_status)}
                           </div>
                           <div className="flex-between mt-4" style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                            <span>Paid: <strong>₹{Number(p.amount_paid).toLocaleString("en-IN")}</strong></span>
+                            <span>Settled: <strong>₹{Number(p.amount_paid).toLocaleString("en-IN")}</strong>{Number(p.payout_deduction)>0&&<small> — wallet payment ₹{Number(p.wallet_paid).toLocaleString('en-IN')}; payout deduction ₹{Number(p.payout_deduction).toLocaleString('en-IN')}</small>}</span>
                             <span>{new Date(p.paid_at).toLocaleDateString("en-IN")}</span>
                           </div>
                         </div>
