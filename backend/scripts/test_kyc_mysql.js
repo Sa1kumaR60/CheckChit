@@ -201,9 +201,11 @@ async function main() {
       { assigned_month: 1, invitee_phone: member.phone }, { assigned_month: 2, invitee_phone: secondMember.phone },
     ] })).status, 200);
     const [fixedInvitations] = await connection.query("SELECT * FROM chit_invitations WHERE chit_id = ? AND status='PENDING'", [fixedId]);
+    assert.equal((await api(admin, `/api/chits/wizard/${fixedId}/activate`, {})).status, 409);
     for (const invited of [member, secondMember]) {
       const invitation = fixedInvitations.find(row => row.user_id === invited.id);
       assert.equal((await api(invited, "/api/chits/claim-invite", { token: invitation.invitation_token })).status, 200);
+      if (invited.id === member.id) assert.equal((await api(admin, `/api/chits/wizard/${fixedId}/activate`, {})).status, 409);
     }
     assert.equal((await api(admin, `/api/chits/wizard/${fixedId}/activate`, {})).status, 200);
     const [[fixedConfig]] = await connection.query("SELECT * FROM chits WHERE chit_id = ?", [fixedId]);

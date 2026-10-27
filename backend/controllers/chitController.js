@@ -162,6 +162,7 @@ const getChitDetails = async (req, res) => {
       payments: isOrganizer ? payments : payments.filter(p => Number(p.member_id) === Number(userId)),
       simulation,
       payouts,
+      membership: isOrganizer ? await require('../services/groupReadiness').membershipReadiness(dbPromise, chit) : undefined,
     });
   } catch (error) {
     return res.status(500).json({ message: error.message });

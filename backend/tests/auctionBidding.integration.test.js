@@ -20,6 +20,14 @@ test('auction-only lifecycle in disposable database',async t=>{
  };
  const tick=id=>B.transaction(async c=>B.tick(c,await B.load(c,id)));
  try{
+  await t.test('already-active incomplete groups cannot start auctions or create partial sessions', async()=>{
+   const f=await fixture();
+   await sql.query("UPDATE chit_members SET status='INVITED' WHERE chit_id=? AND member_id=?",[f.chitId,f.members[2].id]);
+   await assert.rejects(f.start(),/2 of 3/);
+   const [[count]]=await sql.query('SELECT COUNT(*) n FROM auctions WHERE chit_id=?',[f.chitId]);assert.equal(Number(count.n),0);
+   await sql.query("UPDATE chit_members SET status='ACCEPTED' WHERE chit_id=? AND member_id=?",[f.chitId,f.members[2].id]);
+   assert.ok(await f.start());
+  });
   await t.test('rupee minimum, increments, duplicate races, ownership, withdrawal and no wallet changes',async()=>{
    const f=await fixture(),id=await f.start();
    assert.equal((await B.action(f.members[0],id,'details')).auction.next_minimum,4000);

@@ -64,6 +64,7 @@ function CreateChit() {
 
   // Step 5: Simulation Data
   const [simulationData, setSimulationData] = useState(null);
+  const [membership, setMembership] = useState(null);
 
   // Derive initial rules & slots when total_members or duration_months changes
   const monthlyCommission = commissionAmount(form);
@@ -320,6 +321,7 @@ function CreateChit() {
       // Fetch Step 5 simulation preview
       const simRes = await getFinancialSimulationPreview(createdChitId);
       setSimulationData(simRes.simulation);
+      setMembership(simRes.membership);
       setCurrentStep(5);
     } catch (err) {
       const message = err.response?.data?.message || "Failed to save member configuration.";
@@ -1039,6 +1041,9 @@ function CreateChit() {
             </div>
 
             <div className="btn-group" style={{ marginTop: "2rem" }}>
+              <button type="button" className="btn btn-secondary" onClick={() => navigate(`/chits/${createdChitId}`)}>
+                Save & manage member acceptance
+              </button>
               <button type="button" className="btn btn-secondary" onClick={() => setCurrentStep(4)}>
                 Back
               </button>
@@ -1046,12 +1051,13 @@ function CreateChit() {
                 type="button"
                 className="btn btn-primary"
                 style={{ flex: 2, background: "var(--success)", borderColor: "var(--success)" }}
-                disabled={loading || (form.type === "FIXED" && simulationData.isValid !== true)}
+                disabled={loading || !membership?.ready || (form.type === "FIXED" && simulationData.isValid !== true)}
                 onClick={handleActivateChit}
               >
                 {loading ? "Activating..." : "Approve Preview & Activate Chit Group"}
               </button>
             </div>
+            <p role="status">{membership?.message} You can return to group details to refresh membership and activate after everyone accepts.</p>
           </div>
         )}
       </div>

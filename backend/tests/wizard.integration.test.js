@@ -64,6 +64,20 @@ test("wizard rejects unfunded or stale schedules and preserves draft edits atomi
       assert.equal((await saved()).status, "WAITING_MEMBERS");
       await connection.query("UPDATE chit_monthly_rules SET fixed_installment_amount = 2700 WHERE chit_id = ?", [chitId]);
       assert.equal((await call(wizard.activateChit, {}, chitId, user.insertId + 1)).code, 403);
+      const empty = await call(wizard.activateChit, {}, chitId);
+      assert.equal(empty.code, 409);
+      assert.match(empty.body.message, /0 of 2/);
+      for (let month = 1; month <= 2; month++) {
+        const [member] = await connection.query("INSERT INTO users(name,phone,email,password_hash,role) VALUES('Joined member',?,?,'test','MEMBER')", [`${suffix}${month}`, `${suffix}${month}@example.invalid`]);
+        await connection.query("INSERT INTO chit_members(chit_id,member_id,assigned_month,status) VALUES(?,?,?,'INVITED')", [chitId, member.insertId, month]);
+        assert.equal((await call(wizard.activateChit, {}, chitId)).code, 409, 'an invitation is not accepted membership');
+        await connection.query("UPDATE chit_members SET status='ACCEPTED' WHERE chit_id=? AND member_id=?", [chitId, member.insertId]);
+        assert.equal((await call(wizard.activateChit, {}, chitId)).code, 409, 'unclaimed payout slots cannot activate');
+        await connection.query("UPDATE chit_member_slots SET member_id=?,status='ACCEPTED' WHERE chit_id=? AND assigned_month=?", [member.insertId, chitId, month]);
+      }
+      await connection.query('UPDATE chit_members SET assigned_month=1 WHERE chit_id=?', [chitId]);
+      assert.equal((await call(wizard.activateChit, {}, chitId)).code, 409, 'duplicate positions cannot activate');
+      await connection.query('UPDATE chit_members cm JOIN chit_member_slots s ON s.chit_id=cm.chit_id AND s.member_id=cm.member_id SET cm.assigned_month=s.assigned_month WHERE cm.chit_id=?', [chitId]);
       assert.equal((await call(wizard.activateChit, {}, chitId)).code, 200);
       assert.equal((await saved()).status, "ACTIVE");
     });

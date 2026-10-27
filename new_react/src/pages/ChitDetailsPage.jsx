@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { deleteChit, getChitDetails, inviteMember, previewFixedPayout, releasePayout, setGroupCommission } from "../api/chitApi";
+import { activateChit, deleteChit, getChitDetails, inviteMember, previewFixedPayout, releasePayout, setGroupCommission } from "../api/chitApi";
 import ReserveSettlement from "../components/ReserveSettlement";
 import { getRole } from "../utils/authStorage";
 import MemberVerificationLookup from "../components/MemberVerificationLookup";
@@ -20,6 +20,7 @@ function ChitDetailsPage() {
   const [invitePhone, setInvitePhone] = useState("");
   const [inviteLoading, setInviteLoading] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
+  const [activating, setActivating] = useState(false);
   const [releasingMonth, setReleasingMonth] = useState(null);
   const [payoutReview,setPayoutReview]=useState(null);
   const [successMessage, setSuccessMessage] = useState("");
@@ -60,6 +61,13 @@ function ChitDetailsPage() {
     window.addEventListener("focus", loadDetails);
     return () => window.removeEventListener("focus", loadDetails);
   }, [loadDetails]);
+
+  const handleActivate = async () => {
+    setActivating(true); setErrorMessage(''); setSuccessMessage('');
+    try { await activateChit(chitId); await loadDetails(); setSuccessMessage('Chit group activated successfully.'); }
+    catch (error) { setErrorMessage(error.response?.data?.message || 'Unable to activate the group.'); }
+    finally { setActivating(false); }
+  };
 
   const handleReviewPayout = async (payout) => {
     setReleasingMonth(payout.month_number);setErrorMessage('');setSuccessMessage('');setPayoutReview(null);
@@ -199,6 +207,17 @@ function ChitDetailsPage() {
 
         {details && (
           <div style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
+            {role === 'ADMIN' && ['DRAFT','WAITING_CONFIG','WAITING_MEMBERS','READY_TO_START'].includes(details.chit.status) && (
+              <section className="alert alert-info" aria-label="Group activation">
+                <h2>Waiting to start</h2>
+                <p>{details.membership?.message}</p>
+                <p>Review the saved schedule and members below before activating the group.</p>
+                <button className="btn btn-secondary" onClick={loadDetails}>Refresh membership</button>{' '}
+                <button className="btn btn-primary" disabled={activating || !details.membership?.ready || (details.chit.type === 'FIXED' && !details.simulation?.isValid)} onClick={handleActivate}>
+                  {activating ? 'Activating...' : 'Activate chit group'}
+                </button>
+              </section>
+            )}
             
             {/* Core Chit Info Block */}
             <div className="stats-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>

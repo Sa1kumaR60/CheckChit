@@ -68,7 +68,7 @@ async function start(user, body) {
     const [[previous]] = await c.query('SELECT COUNT(*) count FROM auctions WHERE chit_id=?',[chit.chit_id]);
     check(n===Number(previous.count)+1,'Start monthly allocations in order');
     const list = await members(c,chit.chit_id), eligible = list.filter(m=>!m.has_won_auction && Number(m.member_id)!==Number(user.id));
-    // Full-membership activation is a separately deferred feature.
+    await require('./groupReadiness').requireFullMembership(c,chit);
     check(eligible.length>0,'No eligible member remains');
     const increment=Number(body.bid_increment); check(Number.isInteger(increment)&&increment>0,'Minimum bid increase must be positive');
     const settings=await F.config(c,chit.chit_id);

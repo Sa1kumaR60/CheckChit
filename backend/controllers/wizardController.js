@@ -4,7 +4,7 @@ const { buildFixedChitSchedule, getChitFormat } = require("../utils/fixedChit");
 const { generateFinancialSimulation } = require("../services/ruleEngine");
 const { recordAuditLog } = require("../utils/auditLog");
 
-const draftStatuses = new Set(["DRAFT", "WAITING_CONFIG", "WAITING_MEMBERS"]);
+const draftStatuses = new Set(["DRAFT", "WAITING_CONFIG", "WAITING_MEMBERS", "READY_TO_START"]);
 const fail = (message, status = 400, extra = {}) => { throw Object.assign(new Error(message), { status, ...extra }); };
 const isAdmin = (req) => req.user?.id && req.user.role === "ADMIN";
 
@@ -155,7 +155,7 @@ const getFinancialSimulationPreview = async (req, res) => {
     const [[chit]] = await connection.query("SELECT * FROM chits WHERE chit_id = ?", [req.params.chitId]);
     if (!chit) fail("Chit not found", 404);
     if (Number(chit.admin_id) !== Number(req.user.id)) fail("You do not manage this chit group", 403);
-    return res.status(200).json({ chit, simulation: await loadSimulation(connection, chit) });
+    return res.status(200).json({ chit, simulation: await loadSimulation(connection, chit), membership: await require('../services/groupReadiness').membershipReadiness(connection, chit) });
   } catch (error) {
     return res.status(error.status || 500).json({ message: error.message });
   }
@@ -167,6 +167,7 @@ const activateChit = (req, res) => transact(req, res, async (connection) => {
   // manipulated client preview can never authorize an unfunded schedule.
   const simulation = await loadSimulation(connection, chit);
   if (chit.type === "FIXED") assertFunded(simulation);
+  await require('../services/groupReadiness').requireFullMembership(connection, chit);
   await connection.query("UPDATE chits SET status = 'ACTIVE' WHERE chit_id = ?", [chit.chit_id]);
   await audit(connection, req, chit.chit_id, "CHIT_ACTIVATED", { group_name: chit.group_name });
   return { body: { message: "Chit group activated successfully!", status: "ACTIVE" } };
