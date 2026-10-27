@@ -28,14 +28,20 @@ async function main(){
   for(let i=1;i<=duration;i++){
    await c.query("INSERT INTO chit_members(chit_id,member_id,assigned_month,status) VALUES(?,?,?,'ACTIVE')",[r.insertId,users[i],i]);
    await c.query('INSERT INTO chit_monthly_rules(chit_id,month_number,fixed_installment_amount,payout_amount) VALUES(?,?,?,?)',[r.insertId,i,installment,format==='CF1'?900:value]);
+   if(format!=='AUCTION') await c.query("INSERT INTO chit_member_slots(chit_id,assigned_month,member_id,status) VALUES(?,?,?,'ACCEPTED')",[r.insertId,i,users[i]]);
   }
+  if(format!=='AUCTION') await c.query("UPDATE chits SET end_date='2026-10-31',status=? WHERE chit_id=?",[format==='CF1'?'WAITING_MEMBERS':'ACTIVE',r.insertId]);
   await require('../services/installmentFines').save(c,r.insertId,{blocks:[{days:5,amount:100},{days:5,amount:200},{days:6,amount:300}],monthly_amount:500});
  }
+ const [pending]=await c.query("INSERT INTO chits(admin_id,group_name,type,chit_format,status,chit_value,start_date,end_date,duration_months,total_members,monthly_installment,admin_commission_rate) VALUES(?,'Browser Activation','AUCTION','AUCTION','WAITING_MEMBERS',3000,'2026-10-01','2026-12-31',3,3,1000,.04)",[users[0]]);
+ for(const member of users.slice(1,3))await c.query("INSERT INTO chit_members(chit_id,member_id,status) VALUES(?,?,'ACCEPTED')",[pending.insertId,member]);
+ await c.query("INSERT INTO chit_invitations(chit_id,user_id,invitee_phone,invitation_token,status,expires_at) VALUES(?,?,?,?,'PENDING',DATE_ADD(NOW(),INTERVAL 7 DAY))",[pending.insertId,users[3],'9000000003',crypto.randomBytes(24).toString('hex')]);
+ await require('../services/auctionSettings').save(c,pending.insertId,{reconnect_minutes:1,stable_minutes:1,final_minutes:1});
  await c.end();
  start(name);
 }
 function start(name){
- Object.assign(process.env,{DB_NAME:name,NODE_ENV:'test',KYC_PROVIDER:'MOCK',TEST_CLOCK_ENABLED:'true',PORT:'5101',JWT_SECRET:crypto.randomBytes(32).toString('hex')});
+ Object.assign(process.env,{DB_NAME:name,NODE_ENV:'test',KYC_PROVIDER:'MOCK',TEST_CLOCK_ENABLED:'true',PORT:'5101',BIND_HOST:'127.0.0.1',JWT_SECRET:crypto.randomBytes(32).toString('hex')});
  const express=require('express'),app=express();
  app.use('/api',(req,res)=>{const proxy=http.request({hostname:'127.0.0.1',port:5101,path:req.originalUrl,method:req.method,headers:req.headers},up=>{res.writeHead(up.statusCode,up.headers);up.pipe(res);});proxy.on('error',()=>res.status(502).end());req.pipe(proxy);});
  const dist=path.join(__dirname,'../../new_react/dist');app.use(express.static(dist));app.use((req,res)=>res.sendFile(path.join(dist,'index.html')));

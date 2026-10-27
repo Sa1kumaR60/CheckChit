@@ -2,6 +2,11 @@
 
 Review date: 2026-10-26. Branch: `codex/restore-fixed-chit-flow`.
 
+PR #2 was subsequently merged into master as `82f7b45`. The historical results
+below describe that release. Follow-up membership safeguards, completed browser
+checks and current external prerequisites are recorded in
+[LOCAL_RELEASE_PREPARATION.md](LOCAL_RELEASE_PREPARATION.md).
+
 ## Scope
 
 The correction restores the original CF1/CF2 application, then integrates ordered

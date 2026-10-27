@@ -8,6 +8,7 @@
     "test": "node --test tests/*.test.js",
     "test:all:mysql": "node scripts/test_all_mysql.js",
     "test:kyc:mysql": "node scripts/test_kyc_mysql.js",
+    "check:release": "node scripts/check_release_readiness.js",
     "migrate:kyc": "node scripts/run_migration_014.js",
     "test:avatars": "node --test test_avatar_lifecycle.js tests/avatar_http.test.js",
     "migrate:avatars": "node scripts/run_migration_015.js",

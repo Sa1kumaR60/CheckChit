@@ -45,7 +45,9 @@ async function main() {
     const files = fs.readdirSync(path.join(backend, "tests"))
       .filter(file => file.endsWith(".test.js")).map(file => `tests/${file}`);
     const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", ...files], {
-      cwd: backend, env: { ...process.env, DB_NAME: database, NODE_ENV: "test", KYC_PROVIDER: "MOCK" },
+      cwd: backend, env: { ...process.env, DB_NAME: database, NODE_ENV: "test", KYC_PROVIDER: "MOCK",
+        AVATAR_TEST_MYSQL_PORT: '3306', AVATAR_TEST_MYSQL_USER: process.env.DB_USER,
+        AVATAR_TEST_MYSQL_PASSWORD: process.env.DB_PASSWORD || '' },
       stdio: "inherit", timeout: 90000,
     });
     if (result.error) throw result.error;
