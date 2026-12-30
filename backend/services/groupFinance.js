@@ -1,5 +1,5 @@
 const rules = require('./monthlyRules');
-const testing = () => process.env.NODE_ENV !== 'production' && (process.env.TEST_CLOCK_ENABLED === 'true' || process.env.DEMO_MODE === 'true');
+const testing = () => process.env.NODE_ENV !== 'production' && process.env.TEST_CLOCK_ENABLED === 'true';
 async function today(db, adminId) {
   if (testing()) {
     const [[row]] = await db.query('SELECT test_date FROM admin_test_dates WHERE admin_id=?', [adminId]);

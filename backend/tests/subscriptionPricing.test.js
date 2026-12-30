@@ -1,0 +1,4 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');const {initial,change}=require('../services/subscriptionPricing');
+test('initial fee and exact lakh boundaries',()=>{assert.equal(initial(20,290000).total,1150);assert.equal(initial(20,100000).valueFee,50);assert.equal(initial(20,100000.01).valueFee,100);assert.equal(initial(20,110000).valueFee,100);});
+test('increases are independent; reductions do not offset increases',()=>{assert.equal(change(20,500000,22,600000).total,300);assert.equal(change(20,500000,18,600000).total,100);assert.equal(change(20,500000,18,400000).total,0);assert.equal(change(18,400000,20,500000).total,300);});
+test('invalid inputs cannot create free or fractional subscriptions',()=>{for(const [m,v] of [[0,1],[1,0],[1,-1],[1.5,100],[601,100],[1,Infinity],[1,1.001]])assert.throws(()=>initial(m,v));});

@@ -1,3 +1,4 @@
+import ResponsiveTable from "../components/ResponsiveTable";
 import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -29,7 +30,7 @@ function MonthlyReport() {
   return (
     <div>
       <nav className="navbar">
-        <div className="nav-brand">🪙 Smart Chit Fund</div>
+        <div className="nav-brand">Checkchit</div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate("/admin")}>
             {t("Admin Dashboard")}
@@ -61,7 +62,7 @@ function MonthlyReport() {
           <div className="glass-card mb-8">
             <h2 className="mb-4">Generated Reports Log</h2>
             <div className="table-container" style={{ border: "none", margin: 0 }}>
-              <table className="modern-table">
+              <ResponsiveTable className="modern-table">
                 <thead>
                   <tr>
                     <th>Report ID</th>
@@ -108,7 +109,7 @@ function MonthlyReport() {
                     );
                   })}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
           </div>
         )}

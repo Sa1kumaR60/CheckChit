@@ -22,7 +22,12 @@ async function reminderForMember(c, chit, member, now, manual = false) {
     if (!stage) continue;
     const payment = payments.find(p => Number(p.installment_number) === month);
     const expected = chit.type === 'FIXED' ? getFixedChitInstallmentAmount({ chit, monthlyRules: rules, assignedMonth: member.assigned_month, installmentNumber: month }) : Number(chit.monthly_installment);
-    const paid = payment && payment.payment_status !== 'UNPAID' ? Math.max(0, Number(payment.amount_paid) - Number(payment.late_fee)) : 0;
+    const isDirectOrPartial = payment && (['CASH', 'UPI', 'MIXED', 'DIVIDEND_CREDIT'].includes(payment.payment_mode) || payment.payment_status === 'PARTIAL');
+    const paid = payment && payment.payment_status !== 'UNPAID'
+      ? (isDirectOrPartial
+        ? Number(payment.confirmed_principal || 0) + Number(payment.dividend_credit_applied || 0)
+        : Math.max(0, Number(payment.amount_paid) - Number(payment.late_fee)))
+      : 0;
     const outstanding = Math.max(0, Math.round((expected - paid) * 100) / 100);
     if (!outstanding) continue;
     await notify(c, { userId: member.member_id, type: 'REMINDER', key: `reminder:${chit.chit_id}:${member.member_id}:${month}:${stage}`,
@@ -39,10 +44,39 @@ async function runNotificationJobs(now = new Date()) {
   for (const group of groups) await transact(async c => {
     const [[chit]] = await c.query('SELECT * FROM chits WHERE chit_id=? FOR UPDATE', [group.chit_id]);
     await require('../controllers/membershipController').expireForChit(c, chit);
+    await require('./positionInterchange').expireStaleRequests(c, chit.chit_id);
     const hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone:'Asia/Kolkata', hour:'2-digit', hourCycle:'h23' }).format(now));
     if (hour < 8 || hour >= 20) return;
     const [members] = await c.query(`SELECT * FROM chit_members WHERE chit_id=? AND status IN (${JOINED_STATUSES.map(() => '?').join(',')})`, [chit.chit_id, ...JOINED_STATUSES]);
     for (const member of members) await reminderForMember(c, chit, member, now);
+    // Batch 4: Idempotent payout-overdue alerts (ported from legacy dailyFinance without auction_runtime/wallets)
+    const todayStr = require('./chitCalendar').enabled() ? await require('./chitCalendar').today(c, chit.admin_id) : indiaDate(now);
+    const dayOfMonth = Number(todayStr.slice(8));
+    if (dayOfMonth > 15) {
+      const openMonth = require('./monthlyRules').openCount(chit, todayStr);
+      if (openMonth >= 1) {
+        let payoutReleased = false;
+        if (chit.type === 'AUCTION') {
+          const [[auc]] = await c.query('SELECT s.released_at FROM auctions a JOIN auction_sessions s ON s.auction_id=a.auction_id WHERE a.chit_id=? AND a.installment_number=?', [chit.chit_id, openMonth]);
+          payoutReleased = Boolean(auc?.released_at);
+        } else if (chit.type === 'FIXED') {
+          const [[fp]] = await c.query('SELECT payout_id FROM fixed_chit_payouts WHERE chit_id=? AND installment_number=?', [chit.chit_id, openMonth]);
+          payoutReleased = Boolean(fp?.payout_id);
+        }
+        if (!payoutReleased) {
+          for (const member of members) {
+            await notify(c, {
+              userId: member.member_id,
+              type: 'REMINDER',
+              key: `payout-overdue:${chit.chit_id}:${member.member_id}:${openMonth}`,
+              payload: { group: chit.group_name, month: openMonth },
+              chitId: chit.chit_id,
+              url: `/chits/${chit.chit_id}`,
+            });
+          }
+        }
+      }
+    }
   });
 }
 module.exports = { reminderStage, reminderForMember, runNotificationJobs, indiaDate };

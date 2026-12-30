@@ -34,6 +34,28 @@ test("wizard rejects unfunded or stale schedules and preserves draft edits atomi
     const saved = async () => (await connection.query("SELECT * FROM chits WHERE chit_id = ?", [chitId]))[0][0];
     const rows = (first = 2700, second = 2700) => [{ month_number: 1, fixed_installment_amount: first }, { month_number: 2, fixed_installment_amount: second }];
 
+    await t.test("CF1 ignores manual payouts and saves the scheduled collection less commission", async () => {
+      const created = await call(wizard.createWizardChit, { ...input, chit_format: 'CF1', monthly_installment: 2500, post_availing_installment: 2700 });
+      assert.equal(created.code, 201, JSON.stringify(created.body));
+      const id = created.body.chit_id;
+      const save = await call(wizard.saveMonthlyRules, { monthly_rules: [
+        { month_number: 2, payout_amount: 1, fixed_installment_amount: 1, commission_rate: 0.99 },
+        { month_number: 1, payout_amount: 999999, fixed_installment_amount: 999999 },
+      ] }, id);
+      assert.equal(save.code, 200, JSON.stringify(save.body));
+      const [stored] = await connection.query('SELECT * FROM chit_monthly_rules WHERE chit_id=? ORDER BY month_number', [id]);
+      assert.deepEqual(stored.map(row => Number(row.payout_amount)), [4750, 4950]);
+      assert.deepEqual(stored.map(row => Number(row.fixed_installment_amount)), [2500, 2500]);
+      assert.deepEqual(save.body.simulation.monthProjections.map(row => row.payoutAmount), [4750, 4950]);
+      assert.equal(save.body.simulation.endingBalance, 0);
+      // Missing client payout values are accepted: the server owns this amount.
+      assert.equal((await call(wizard.saveMonthlyRules, { monthly_rules: [{ month_number: 1 }, { month_number: 2 }] }, id)).code, 200);
+      await connection.query("UPDATE chits SET status='ACTIVE' WHERE chit_id=?", [id]);
+      assert.equal((await call(wizard.saveMonthlyRules, { monthly_rules: rows() }, id)).code, 409);
+      const [unchanged] = await connection.query('SELECT payout_amount FROM chit_monthly_rules WHERE chit_id=? ORDER BY month_number', [id]);
+      assert.deepEqual(unchanged.map(row => Number(row.payout_amount)), [4750, 4950]);
+    });
+
     await t.test("server normalizes commission and edits the same draft", async () => {
       assert.equal(Number((await saved()).admin_commission_amount), 250);
       const update = await call(wizard.updateWizardChit, { ...input, admin_commission_type: "AMOUNT", admin_commission_value: 200 }, chitId);
@@ -55,6 +77,8 @@ test("wizard rejects unfunded or stale schedules and preserves draft edits atomi
     });
 
     await t.test("activation requires valid positions and rejects malformed or stale saved inputs", async () => {
+      assert.equal((await call(wizard.activateChit, {}, chitId)).code, 402, 'unpaid subscriptions cannot activate');
+      await require('./helpers/subscriptionFixture')(connection, chitId);
       assert.equal((await call(wizard.activateChit, {}, chitId)).code, 400);
       assert.equal((await call(wizard.configureMemberSlots, { slots: [{ assigned_month: 1 }, { assigned_month: 3 }] }, chitId)).code, 400);
       assert.equal((await call(wizard.configureMemberSlots, { slots: [{ assigned_month: 1 }, { assigned_month: 2 }] }, chitId)).code, 200);

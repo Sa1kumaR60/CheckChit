@@ -9,7 +9,7 @@ test('auction-only lifecycle in disposable database',async t=>{
  assert.match(process.env.DB_NAME||'',/^chit_test_\d+_[a-f0-9]{8}$/);
  const old=process.env.TEST_CLOCK_ENABLED;process.env.TEST_CLOCK_ENABLED='true';
  let serial=0;
- const user=async role=>{const key=`a${Date.now()}${++serial}`;const [r]=await sql.query("INSERT INTO users(name,phone,email,password_hash,role,verification_status) VALUES(?,?,?,'test',?,'VERIFIED')",[key,key,`${key}@example.invalid`,role]);await sql.query('INSERT INTO wallets(user_id,balance) VALUES(?,100000)',[r.insertId]);return {id:r.insertId,role};};
+ const user=async role=>{const key=`a${Date.now()}${++serial}`;const [r]=await sql.query("INSERT INTO users(name,phone,email,password_hash,role,verification_status) VALUES(?,?,?,'test',?,'VERIFIED')",[key,key,`${key}@example.invalid`,role]);return {id:r.insertId,role};};
  const fixture=async()=>{
   const owner=await user('ADMIN'), outsiders=await user('ADMIN'), members=[await user('MEMBER'),await user('MEMBER'),await user('MEMBER')];
   await sql.query('INSERT INTO admin_test_dates VALUES(?,?)',[owner.id,'2026-10-01']);
@@ -28,7 +28,7 @@ test('auction-only lifecycle in disposable database',async t=>{
    await sql.query("UPDATE chit_members SET status='ACCEPTED' WHERE chit_id=? AND member_id=?",[f.chitId,f.members[2].id]);
    assert.ok(await f.start());
   });
-  await t.test('rupee minimum, increments, duplicate races, ownership, withdrawal and no wallet changes',async()=>{
+  await t.test('rupee minimum, increments, duplicate races, ownership, withdrawal and payout gating',async()=>{
    const f=await fixture(),id=await f.start();
    assert.equal((await B.action(f.members[0],id,'details')).auction.next_minimum,4000);
    await assert.rejects(B.action(f.members[0],id,'bid',{discount_amount:3999}),/Minimum next bid/);
@@ -46,7 +46,6 @@ test('auction-only lifecycle in disposable database',async t=>{
    await assert.rejects(B.action(f.members[2],id,'bid',{discount_amount:20201.5}),/whole rupees/);
    await B.action(f.owner,id,'close');
    const done=await B.action(f.owner,id,'details');assert.equal(done.auction.status,'COMPLETED');assert.equal(Number(done.auction.winning_payout),79899);assert.equal(done.auction.released_at,null);
-   const [wallets]=await sql.query('SELECT balance FROM wallets WHERE user_id IN (?,?,?,?)',[f.owner.id,...f.members.map(m=>m.id)]);assert.ok(wallets.every(w=>Number(w.balance)===100000));
    await assert.rejects(B.action(f.owner,id,'close'),/closed/);
    await sql.query("UPDATE admin_test_dates SET test_date='2026-10-31' WHERE admin_id=?",[f.owner.id]);
    await assert.rejects(B.transaction(c=>C.advance(c,f.owner.id,'2026-10-31')),/payout/);

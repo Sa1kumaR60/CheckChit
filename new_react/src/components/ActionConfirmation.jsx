@@ -30,7 +30,15 @@ export default function ActionConfirmation() {
   if (!request) return null;
   const submit = async event => {
     event.preventDefault(); setBusy(true);
-    try { const { data } = await api.post('/auth/confirm-action', { password }); request.resolve(data.confirmation); setRequest(null); setPassword(''); }
+    try {
+      const { data } = await api.post('/auth/confirm-action', {
+        password,
+        ...(request.actionScope ? { action_scope: request.actionScope } : {}),
+      });
+      request.resolve(data.confirmation);
+      setRequest(null);
+      setPassword('');
+    }
     catch (e) { setError(e.response?.data?.message || 'Unable to confirm.'); }
     finally { setBusy(false); }
   };

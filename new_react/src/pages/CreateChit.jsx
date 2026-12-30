@@ -1,3 +1,5 @@
+import SubscriptionPanel from "../components/SubscriptionPanel";
+import ResponsiveTable from "../components/ResponsiveTable";
 import FinePolicyEditor from "../components/FinePolicyEditor";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -21,6 +23,7 @@ function CreateChit() {
   // Wizard Step Control (1 to 5)
   const [currentStep, setCurrentStep] = useState(1);
   const [createdChitId, setCreatedChitId] = useState(null);
+  const [subscriptionRefresh, setSubscriptionRefresh] = useState(0);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState({});
 
@@ -69,9 +72,7 @@ function CreateChit() {
   // Derive initial rules & slots when total_members or duration_months changes
   const monthlyCommission = commissionAmount(form);
   const liveSimulation = previewFixedSchedule(form, monthlyRules);
-  const getCf1StartingPayout = (chitVal = form.chit_value, fee = monthlyCommission) =>
-    Math.max(0, Number(chitVal || 0) - Number(fee || 0));
-
+  const getCf1StartingPayout = () => (Number(form.total_members) * Math.round(Number(form.monthly_installment) * 100) - Math.round(monthlyCommission * 100)) / 100;
   const getCf1MonthlyPayoutIncrease = (
     defaultInstallment = form.monthly_installment,
     postAvailingInstallment = form.post_availing_installment
@@ -88,7 +89,7 @@ function CreateChit() {
     const dur = validCount(duration) ? Number(duration) : 0;
     const val = Number(chitVal) || 0;
     const baseInst = Number(defaultInstallment) || 0;
-    const startingPayout = getCf1StartingPayout(val, fee);
+    const startingPayout = (dur * Math.round(baseInst * 100) - Math.round(fee * 100)) / 100;
     const monthlyPayoutIncrease = getCf1MonthlyPayoutIncrease(baseInst, postAvailingInstallment);
 
     const rules = [];
@@ -125,7 +126,6 @@ function CreateChit() {
         if (!old || changedField === "chit_format") return rule;
         return {
           ...rule,
-          ...(changedField === "admin_commission_type" ? { payout_amount: old.payout_amount } : {}),
           ...(format === "CF2" && changedField !== "monthly_installment"
             ? { fixed_installment_amount: old.fixed_installment_amount } : {}),
         };
@@ -158,6 +158,9 @@ function CreateChit() {
   const handleFormChange = (e) => {
     const { name, value } = e.target;
     const updated = { ...form, [name]: value };
+    if (updated.type === "FIXED" && updated.chit_format === "CF1" && validCount(updated.total_members)) {
+      updated.monthly_installment = (Number(updated.chit_value) / Number(updated.total_members)).toFixed(2);
+    }
     if (name === "admin_commission_type") {
       updated.admin_commission_value = value === "AMOUNT"
         ? monthlyCommission.toFixed(2)
@@ -192,12 +195,14 @@ function CreateChit() {
   // --- Step 1 Navigation ---
   const handleSelectType = (selectedType, selectedFormat) => {
     const nextFormat = selectedType === "AUCTION" ? "AUCTION" : selectedFormat || "CF2";
-    setForm((prev) => ({ ...prev, type: selectedType, chit_format: nextFormat }));
+    const installment = nextFormat === "CF1" && validCount(form.total_members)
+      ? (Number(form.chit_value) / Number(form.total_members)).toFixed(2) : form.monthly_installment;
+    setForm((prev) => ({ ...prev, type: selectedType, chit_format: nextFormat, monthly_installment: installment }));
     initRulesAndSlots(
       form.duration_months,
       form.total_members,
       form.chit_value,
-      form.monthly_installment,
+      installment,
       nextFormat,
       form.post_availing_installment,
       monthlyCommission,
@@ -229,6 +234,9 @@ function CreateChit() {
       (form.admin_commission_type === "AMOUNT" && Math.abs(Number(form.admin_commission_value) * 100 - Math.round(Number(form.admin_commission_value) * 100)) > 0.000001))) {
       newErrors.admin_commission_value = "Enter a valid commission, or 0 for no commission. Rupee amounts allow two decimal places.";
     }
+    if (form.type === "FIXED" && form.chit_format === "CF1" && Math.round(Number(form.chit_value) * 100) % Number(form.total_members) !== 0) {
+      newErrors.chit_value = "Choose a chit value that divides equally among members to the nearest paisa.";
+    }
     if (form.type === "FIXED" && monthlyCommission >= Number(form.chit_value)) {
       newErrors.admin_commission_value = "Monthly commission must be less than total chit value (below 100%).";
     }
@@ -250,6 +258,7 @@ function CreateChit() {
       const payload = { ...form, admin_commission_amount: monthlyCommission };
       const res = createdChitId ? await updateWizardChit(createdChitId, payload) : await createWizardChit(payload);
       setCreatedChitId(res.chit_id || createdChitId);
+      setSubscriptionRefresh((prev) => prev + 1);
       setSimulationData(null);
       setErrors({});
       setCurrentStep(3);
@@ -359,7 +368,7 @@ function CreateChit() {
     <div className="chit-wizard">
       {/* Top Navbar */}
       <nav className="navbar">
-        <div className="nav-brand">🪙 Smart Chit Fund Wizard</div>
+        <div className="nav-brand">Checkchit</div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate("/admin")}>
             Exit Wizard
@@ -369,7 +378,7 @@ function CreateChit() {
 
       <div className="glass-container" style={{ maxWidth: "1280px", margin: "2rem auto" }}>
         {/* Step Indicator Header */}
-        <div
+        <div className="wizard-progress" aria-label={`Step ${currentStep} of 5`}
           style={{
             display: "flex",
             justifyContent: "space-between",
@@ -393,6 +402,8 @@ function CreateChit() {
             return (
               <div
                 key={label}
+                aria-current={active ? "step" : undefined}
+                aria-label={label}
                 style={{
                   textAlign: "center",
                   flex: 1,
@@ -407,7 +418,7 @@ function CreateChit() {
                   paddingBottom: "0.5rem",
                 }}
               >
-                {completed ? "✓ " : `${stepNum}. `} {label.split(". ")[1]}
+                {completed ? "✓ " : `${stepNum}. `}<span className="wizard-step-label">{label.split(". ")[1]}</span>
               </div>
             );
           })}
@@ -419,10 +430,10 @@ function CreateChit() {
         {currentStep === 1 && (
           <div className="glass-card">
             <h1 className="form-title" style={{ textAlign: "center", marginBottom: "0.5rem" }}>
-              Step 1: Select Chit Type
+              Choose your group type
             </h1>
             <p style={{ textAlign: "center", color: "var(--text-secondary)", marginBottom: "2rem" }}>
-              Choose the operational model for this Chit Group. The remaining screens will adjust dynamically.
+              Choose how members receive their payout.
             </p>
 
             <div className="grid-2" style={{ gap: "1.5rem" }}>
@@ -441,7 +452,7 @@ function CreateChit() {
                   Auction Chit
                 </h3>
                 <p style={{ fontSize: "0.9rem", color: "var(--text-secondary)", lineHeight: "1.5" }}>
-                  Members participate in a bidding/discount process. The winner and payout are decided through the auction flow.
+                  Members bid a discount. The highest eligible bid wins.
                 </p>
                 <button className="btn btn-primary" style={{ marginTop: "1rem", width: "100%" }}>
                   Select Auction
@@ -454,7 +465,7 @@ function CreateChit() {
                   Non-Auction Chit
                 </h3>
                 <p style={{ fontSize: "0.9rem", color: "var(--text-secondary)", lineHeight: "1.5", textAlign: "center", marginBottom: "1rem" }}>
-                  No bidding. Admin fixes payout months and sends invites for specific positions.
+                  Members receive payouts in assigned months.
                 </p>
                 <div className="grid-2" style={{ gap: "0.75rem" }}>
                   <button
@@ -481,10 +492,10 @@ function CreateChit() {
         {currentStep === 2 && (
           <div className="glass-card">
             <h2 className="form-title" style={{ textAlign: "center", marginBottom: "0.5rem" }}>
-              Step 2: Basic Chit Information ({form.type === "AUCTION" ? "Auction Chit" : `Non-Auction ${form.chit_format}`})
+              Group details ({form.type === "AUCTION" ? "Auction Chit" : `Non-Auction ${form.chit_format}`})
             </h2>
             <p style={{ textAlign: "center", color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
-              Configure the basic terms. The chit will remain in Draft status until the schedule and member positions are completed.
+              Set the terms below. Your group stays a draft until setup is complete.
             </p>
 
             <form onSubmit={handleStep2Submit}>
@@ -590,18 +601,18 @@ function CreateChit() {
                       disabled
                     />
                     <span style={{ color: "var(--text-secondary)", fontSize: "0.8rem" }}>
-                      Total chit value minus admin commission.
+                      Scheduled month 1 installments minus commission. Calculated automatically.
                     </span>
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label">A Installment Before Availing (₹)</label>
+                    <label className="form-label">Installment before payout (₹)</label>
                     <input
                       name="monthly_installment"
                       type="number"
                       className="form-input"
                       value={form.monthly_installment}
-                      onChange={handleFormChange}
+                      readOnly aria-label="Calculated installment before payout"
                     />
                     {errors.monthly_installment && <span style={{ color: "var(--danger)", fontSize: "0.8rem" }}>{errors.monthly_installment}</span>}
                   </div>
@@ -719,7 +730,7 @@ function CreateChit() {
                   Back
                 </button>
                 <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={loading}>
-                  {loading ? "Saving Draft..." : "Proceed to Review Installments"}
+                  {loading ? "Saving Draft..." : "Review installments"}
                 </button>
               </div>
             </form>
@@ -736,7 +747,7 @@ function CreateChit() {
               {form.type === "AUCTION"
                 ? "Review the fixed installment paid by every member. Dividends are handled separately at payout."
                 : form.chit_format === "CF1"
-                  ? "Payout starts at total chit value minus admin commission, then increases every month by the extra paid by already-availed members."
+                  ? "Payout is calculated automatically: this month’s scheduled installments minus commission. Fines and earlier dues are excluded."
                   : "Enter each month’s installment before availing; it may decrease over time. Members switch to the fixed post-availing installment from the month AFTER their payout. The full chit value is paid to each member. Commission is paid from opening reserve when safe; all remaining money stays in reserve."}
             </p>
 
@@ -744,15 +755,15 @@ function CreateChit() {
               {form.type === "FIXED" && (
                 <div className={`alert ${liveSimulation?.isValid ? "alert-info" : "alert-danger"}`} role="status">
                   {liveSimulation?.isValid
-                    ? (form.chit_format === "CF2" ? "All member payouts are funded. Monthly commission uses opening reserve; unpaid commission carries forward. All remaining funds stay in reserve until reviewed final settlement." : "All months are funded. Gross payout includes both the recipient’s net payout and the admin commission. Earlier surplus carries forward.")
+                    ? (form.chit_format === "CF2" ? "All member payouts are funded. Monthly commission uses opening reserve; unpaid commission carries forward. All remaining funds stay in reserve until reviewed final settlement." : "Payouts are calculated from the scheduled collection. Admins cannot edit them.")
                     : "This schedule cannot be activated. Collections must fund each member payout on time and cover the agreed commissions over the full term."}
                   {form.chit_format === 'CF2' && !liveSimulation?.isValid && <ul>{liveSimulation?.validationErrors.map(error => <li key={error}>{error}</li>)}</ul>}
-                  <p style={{ marginTop: "0.5rem" }}>Monthly commission: <strong>{money(monthlyCommission)}</strong>. Changing basic financial terms recalculates default payouts; CF2 monthly installment edits are kept unless you change the starting installment.</p>
+                  <p style={{ marginTop: "0.5rem" }}>Monthly commission: <strong>{money(monthlyCommission)}</strong>.</p>
                 </div>
               )}
               <div style={{ overflowX: "auto" }}>
                 {form.type === "FIXED" && (
-                  <table className="data-table">
+                  <ResponsiveTable className="data-table">
                     <thead>
                       <tr>
                         <th>Month #</th>
@@ -786,13 +797,7 @@ function CreateChit() {
                           <td>{money(projection.grossPayout)}</td>
                           <td>{money(projection.adminCommission)}{projection.commissionPending > 0 && <div>Pending: {money(projection.commissionPending)}</div>}</td>
                           <td>
-                            {form.chit_format === "CF1" ? <input
-                              type="number" min="0.01" step="0.01" required
-                              aria-label={`Month ${rule.month_number} net member payout`}
-                              className="form-input" style={{ padding: "0.4rem", minWidth: "130px" }}
-                              value={rule.payout_amount}
-                              onChange={(e) => handleRuleChange(idx, "payout_amount", e.target.value)}
-                            /> : money(projection.payoutAmount)}
+                            <strong aria-label={`Month ${rule.month_number} calculated member payout`}>{money(projection.payoutAmount)}</strong>
                           </td>
                           <td style={{ minWidth: "220px", color: projection.errors.length ? "var(--danger)" : "var(--success)" }}>
                             <strong>{money(projection.closingBalance)}</strong>
@@ -801,12 +806,12 @@ function CreateChit() {
                         </tr>;
                       })}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 )}
                 {form.type === "AUCTION" && (
-                  <table className="data-table"><thead><tr><th>Month</th><th>Every member pays</th><th>Opening bid</th></tr></thead><tbody>
+                  <ResponsiveTable className="data-table"><thead><tr><th>Month</th><th>Every member pays</th><th>Opening bid</th></tr></thead><tbody>
                     {monthlyRules.map(rule=><tr key={rule.month_number}><td>{rule.month_number}</td><td>{money(Number(form.chit_value)/Number(form.duration_months))}</td><td>{money(Number(form.chit_value)*Number(form.admin_commission_rate))}</td></tr>)}
-                  </tbody></table>
+                  </tbody></ResponsiveTable>
                 )}
               </div>
 
@@ -815,7 +820,7 @@ function CreateChit() {
                   Back
                 </button>
                 <button type="submit" className="btn btn-primary" style={{ flex: 1 }} disabled={loading || (liveSimulation && !liveSimulation.isValid)}>
-                  {loading ? "Saving Rules..." : "Proceed to Member Positions"}
+                  {loading ? "Saving Rules..." : "Assign members"}
                 </button>
               </div>
             </form>
@@ -823,10 +828,11 @@ function CreateChit() {
         )}
 
         {/* STEP 4: Configure Member Schedule & Invitations */}
+        {createdChitId && <SubscriptionPanel chitId={createdChitId} refreshKey={subscriptionRefresh} />}
         {currentStep === 4 && (
           <div className="glass-card">
             <h2 className="form-title" style={{ textAlign: "center", marginBottom: "0.5rem" }}>
-              Step 4: Configure Member Schedule & Invites
+              Members and positions
             </h2>
             <p style={{ textAlign: "center", color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
               {form.type === "FIXED"
@@ -837,7 +843,7 @@ function CreateChit() {
             <form onSubmit={handleStep4Submit}>
               <div style={{ overflowX: "auto" }}>
                 {form.type === "FIXED" ? (
-                  <table className="data-table">
+                  <ResponsiveTable className="data-table">
                     <thead>
                       <tr>
                         <th>Position / Payout Month</th>
@@ -883,9 +889,9 @@ function CreateChit() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 ) : (
-                  <table className="data-table">
+                  <ResponsiveTable className="data-table">
                     <thead>
                       <tr>
                         <th>Invitee #</th>
@@ -929,7 +935,7 @@ function CreateChit() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 )}
               </div>
 
@@ -949,7 +955,7 @@ function CreateChit() {
         {currentStep === 5 && simulationData && (
           <div className="glass-card">
             <h2 className="form-title" style={{ textAlign: "center", marginBottom: "0.5rem" }}>
-              Step 5: Pre-Activation Preview
+              Review your group
             </h2>
             <p style={{ textAlign: "center", color: "var(--text-secondary)", marginBottom: "1.5rem" }}>
               Review the month-wise collections and payout schedule before activating.
@@ -993,7 +999,7 @@ function CreateChit() {
 
             {simulationData.type === "AUCTION" && <p>Illustration at the minimum bid: actual prize and dividends depend on the winning discount. Payout release is a separate step.</p>}
             <div style={{ overflowX: "auto" }}>
-              <table className="data-table">
+              <ResponsiveTable className="data-table">
                 <thead>
                   <tr>
                     <th>{t("Month")}</th>
@@ -1037,7 +1043,7 @@ function CreateChit() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
 
             <div className="btn-group" style={{ marginTop: "2rem" }}>

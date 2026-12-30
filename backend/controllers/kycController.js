@@ -3,6 +3,7 @@ const KycProviderFactory = require("../services/kyc/KycProviderFactory");
 const { SCENARIOS, IDENTITIES } = require("../services/kyc/MockKycAdapter");
 const { POLICY_VERSION, MESSAGES, configuration, keyedHash, isEligible, validateEvidence } = require("../services/kyc/kycPolicy");
 const { recordAuditLog } = require("../utils/auditLog");
+const { triggerAutomationEvent } = require("../services/platform/automationRuntimeService");
 
 const digest = value => crypto.createHash("sha256").update(value).digest("hex");
 const validState = state => typeof state === "string" && /^[a-f0-9]{64}$/.test(state);
@@ -219,6 +220,12 @@ function createKycController({ pool, factory = KycProviderFactory, getConfig = c
         if (["ER_DUP_ENTRY", "KYC_DUPLICATE"].includes(error.code)) result = await finalize("DUPLICATE_IDENTITY");
         else if (["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"].includes(error.code)) result = await finalize("PROVIDER_UNAVAILABLE");
         else throw error;
+      }
+      if (result?.status === "VERIFIED") {
+        await triggerAutomationEvent(pool, "KYC_VERIFIED", {
+          userId: req.user.id,
+          verificationEnvironment: result.mode,
+        });
       }
       return res.json(result);
     } catch (error) { return res.status(error.status || 500).json({ message: error.status ? error.message : "Unable to finish verification. Please start a new session." }); }

@@ -74,7 +74,7 @@ function ResetPasswordLink() {
       <div className="glass-card form-card" style={{ margin: 0, width: "100%", maxWidth: "500px" }}>
         <div style={{ textAlign: "center", marginBottom: "1.5rem" }}>
           <div className="nav-brand" style={{ fontSize: "1.75rem", justifyContent: "center", marginBottom: "0.5rem" }}>
-            🪙 Smart Chit Fund
+            Checkchit
           </div>
           <h2 className="form-title" style={{ fontSize: "1.25rem" }}>Reset Your Password</h2>
         </div>

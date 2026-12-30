@@ -5,7 +5,6 @@ const db=require('../db');
 const membership=require('../controllers/membershipController');
 const chat=require('../controllers/chatController');
 const notifications=require('../controllers/notificationController');
-const {acceptQuote,applyTransferOutcome}=require('../services/walletTransfers');
 const {notify,groupNotify,render}=require('../services/notificationEvents');
 
 test('communications preserve membership, authorization, delivery truth and wallet funds',async t=>{
@@ -17,12 +16,12 @@ test('communications preserve membership, authorization, delivery truth and wall
     const users=[];
     for(let i=0;i<4;i++){
       const key=crypto.randomUUID();const [r]=await c.query("INSERT INTO users (name,phone,email,password_hash,role) VALUES (?,?,?,'test',?)",[`Communication ${i}`,key.slice(0,18),`${key}@example.invalid`,i===0?'ADMIN':'MEMBER']);users.push(r.insertId);
-      await c.query("INSERT INTO wallets (user_id,balance) VALUES (?,1000)",[r.insertId]);
       await c.query(`INSERT INTO user_kyc (user_id,status,verification_provider,verification_environment,policy_version,aadhaar_verified,pan_verified,aadhaar_number_hash,pan_number_hash)
         VALUES (?,'VERIFIED','MOCK','SIMULATED',2,1,1,?,?)`,[r.insertId,crypto.randomBytes(32).toString('hex'),crypto.randomBytes(32).toString('hex')]);
     }
     const [group]=await c.query("INSERT INTO chits (admin_id,group_name,type,chit_format,status,chit_value,start_date,end_date,duration_months,total_members,monthly_installment) VALUES (?,'Test conversation','AUCTION','AUCTION','WAITING_MEMBERS',1000,'2026-10-01','2026-12-01',2,2,500)",[users[0]]);
     const chitId=group.insertId;
+    await require('./helpers/subscriptionFixture')(c, chitId);
     const call=async(handler,userId,body={},params={},method='POST',query={})=>{
       const res={code:200,status(code){this.code=code;return this;},json(value){this.body=value;return this;}};
       await handler({user:{id:userId,role:userId===users[0]?'ADMIN':'MEMBER'},body,params:{chitId,...params},method,query},res);return res;
@@ -97,20 +96,6 @@ test('communications preserve membership, authorization, delivery truth and wall
       await c.query('UPDATE chit_invitations SET expires_at=DATE_SUB(NOW(),INTERVAL 1 DAY) WHERE invitation_id=?',[inv.invitation_id]);
       assert.equal((await call(membership.claimInvitationByToken,users[2],{},{invitationId:inv.invitation_id})).code,410);
       const [[row]]=await c.query('SELECT status FROM chit_invitations WHERE invitation_id=?',[inv.invitation_id]);assert.equal(row.status,'EXPIRED');
-    });
-    await t.test('transfer fee acceptance reserves once, preserves funds on unknown states, reverses once',async()=>{
-      const quoteId=crypto.randomUUID();
-      await c.query("INSERT INTO wallet_transfer_quotes (quote_id,user_id,destination,recipient_name,amount,fee,provider_quote,expires_at) VALUES (?,?,'recipient@upi','Recipient',100,5,'test-quote',DATE_ADD(NOW(),INTERVAL 5 MINUTE))",[quoteId,users[1]]);
-      const one=await acceptQuote(c,users[1],quoteId);const two=await acceptQuote(c,users[1],quoteId);assert.equal(one.transfer_id,two.transfer_id);
-      const balance=async()=>(await c.query('SELECT balance,held_balance FROM wallets WHERE user_id=?',[users[1]]))[0][0];
-      assert.equal(Number((await balance()).balance),895);assert.equal(Number((await balance()).held_balance),105);
-      const result={transferId:one.transfer_id,currency:'INR',amount:100,fee:5,status:'PROCESSING',reference:'provider-transfer'};
-      await applyTransferOutcome(c,result);assert.equal(Number((await balance()).held_balance),105);
-      await assert.rejects(()=>applyTransferOutcome(c,{...result,status:'COMPLETED',amount:999}));
-      await applyTransferOutcome(c,{...result,status:'COMPLETED'});await applyTransferOutcome(c,{...result,status:'COMPLETED'});
-      assert.equal(Number((await balance()).held_balance),0);assert.equal(Number((await balance()).balance),895);
-      await applyTransferOutcome(c,{...result,status:'REVERSED',refundedAmount:105});await applyTransferOutcome(c,{...result,status:'REVERSED',refundedAmount:105});
-      assert.equal(Number((await balance()).balance),1000);
     });
   }finally{db.promise=original;await c.rollback();c.release();db.end();}
 });

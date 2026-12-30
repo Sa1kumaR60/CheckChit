@@ -17,7 +17,6 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
         "INSERT INTO users (name, phone, email, password_hash, role, verification_status) VALUES (?, ?, ?, 'test-only', ?, 'VERIFIED')",
         [`Payout Test ${index}`, `T${unique}${index}`, `payout-${unique}-${index}@example.invalid`, role]
       );
-      await connection.query("INSERT INTO wallets (user_id, balance) VALUES (?, 100000)", [result.insertId]);
       return result.insertId;
     };
     const adminId = await addUser("ADMIN", 1);
@@ -60,8 +59,8 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       chitId, installmentNumber: month, adminId: requester,
     });
     const balance = async (userId) => {
-      const [[wallet]] = await connection.query("SELECT balance FROM wallets WHERE user_id = ?", [userId]);
-      return Number(wallet.balance);
+      const [[wallet]] = await connection.query("SELECT balance FROM historical_wallet_archive WHERE user_id = ?", [userId]);
+      return Number(wallet?.balance || 0);
     };
     const overview = async (chitId) => {
       const chit = await getChit(chitId);
@@ -72,26 +71,26 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
     };
     const response = () => ({ status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } });
 
-    await t.test("payment alone leaves a one-month group pending; release credits exactly once and completes it", async () => {
+    await t.test("payment alone leaves a one-month group pending; release creates direct obligation without wallet credits", async () => {
       const chitId = await createGroup();
       await recordPayments(chitId, 1, 10000, 200);
       assert.equal(await syncFixedChitSettlement(connection, await getChit(chitId)), "PAYOUT_PENDING");
-      const [[before]] = await connection.query("SELECT balance FROM wallets WHERE user_id = ?", [memberIds[0]]);
+      const [[before]] = await connection.query("SELECT balance FROM historical_wallet_archive WHERE user_id = ?", [memberIds[0]]);
       const result = await release(chitId);
       assert.equal(result.amount, 10000);
-      assert.equal(result.chit_status, "COMPLETED");
-      const [[after]] = await connection.query("SELECT balance FROM wallets WHERE user_id = ?", [memberIds[0]]);
-      assert.equal(Number(after.balance) - Number(before.balance), 10000);
+      assert.equal(result.chit_status, "PAYOUT_PENDING");
+      assert.equal(result.settlement_mode, "DIRECT_PAYOUT");
+      const [[after]] = await connection.query("SELECT balance FROM historical_wallet_archive WHERE user_id = ?", [memberIds[0]]);
+      assert.equal(Number(after?.balance || 0) - Number(before?.balance || 0), 0);
       const [[pool]] = await connection.query("SELECT * FROM monthly_pools WHERE chit_id = ?", [chitId]);
       assert.equal(pool.status, "SETTLED");
       assert.equal(Number(pool.pool_amount) - Number(pool.winner_payout), 200);
-      const [[membership]] = await connection.query("SELECT status FROM chit_members WHERE chit_id = ?", [chitId]);
-      assert.equal(membership.status, "COMPLETED");
+      const [[payoutRow]] = await connection.query("SELECT net_prize_obligation, payout_status, settlement_mode FROM fixed_chit_payouts WHERE chit_id = ?", [chitId]);
+      assert.equal(Number(payoutRow.net_prize_obligation), 10000);
+      assert.equal(payoutRow.payout_status, "PENDING");
+      assert.equal(payoutRow.settlement_mode, "DIRECT_PAYOUT");
       await assert.rejects(release(chitId), (error) => error.status === 409);
-      const [[ledger]] = await connection.query("SELECT COUNT(*) AS count, SUM(amount) AS amount FROM transactions WHERE type = 'FIXED_PAYOUT' AND reference_id = ?", [chitId]);
-      assert.equal(Number(ledger.count), 1);
-      assert.equal(Number(ledger.amount), 10000);
-      const [[notification]] = await connection.query("SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND type = 'PAYOUT' AND message LIKE '%Payout Regression Fixture%'", [memberIds[0]]);
+      const [[notification]] = await connection.query("SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND type = 'PAYOUT_OBLIGATION_CREATED' AND chit_id = ?", [memberIds[0], chitId]);
       assert.equal(Number(notification.count), 1);
     });
 
@@ -109,7 +108,7 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       assert.equal((await release(chitId)).amount, 10000);
     });
 
-    await t.test("CF2 credits the exact one-time commission separately without reducing the member payout", async () => {
+    await t.test("CF2 records exact one-time commission obligation separately without reducing the member payout", async () => {
       const chitId = await createGroup({ commission: 123.45 });
       await recordPayments(chitId, 1, 10000, 200);
       const before = { admin: await balance(adminId), member: await balance(memberIds[0]) };
@@ -119,12 +118,15 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       const result = await release(chitId);
       assert.equal(result.amount, 10000);
       assert.equal(result.commission_amount, 123.45);
-      assert.equal(result.chit_status, "COMPLETED");
-      assert.equal(await balance(memberIds[0]) - before.member, 10000);
-      assert.equal((await balance(adminId) - before.admin).toFixed(2), "123.45");
+      assert.equal(result.chit_status, "PAYOUT_PENDING");
+      assert.equal(await balance(memberIds[0]), before.member);
+      assert.equal(await balance(adminId), before.admin);
       const [[fee]] = await connection.query("SELECT * FROM fixed_chit_commissions WHERE chit_id = ?", [chitId]);
+      const [[commOb]] = await connection.query("SELECT * FROM organizer_commission_obligations WHERE chit_id = ?", [chitId]);
       const [[pool]] = await connection.query("SELECT * FROM monthly_pools WHERE chit_id = ?", [chitId]);
       assert.equal(Number(fee.amount), 123.45);
+      assert.equal(Number(commOb.gross_commission_amount), 123.45);
+      assert.equal(commOb.status, "PENDING");
       assert.equal(Number(pool.commission_amount), 123.45);
       assert.equal(Number(pool.winner_payout), 10000);
       const settled = await overview(chitId);
@@ -133,14 +135,10 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       assert.equal(settled.available_balance, 76.55);
       assert.equal(settled.schedule[0].commission_amount, 123.45);
       await assert.rejects(release(chitId), (error) => error.status === 409);
-      assert.equal((await balance(adminId) - before.admin).toFixed(2), "123.45");
-      const [[transactions]] = await connection.query(
-        "SELECT COUNT(*) AS count, SUM(amount) AS total FROM transactions WHERE type = 'COMMISSION' AND reference_type = 'CHIT' AND reference_id = ?", [chitId]);
-      assert.equal(Number(transactions.count), 1);
-      assert.equal(Number(transactions.total), 123.45);
+      assert.equal(await balance(adminId), before.admin);
     });
 
-    await t.test("a two-month CF2 group collects its commission only with the final release", async () => {
+    await t.test("a two-month CF2 group records its commission obligation only with the final release", async () => {
       const chitId = await createGroup({ duration: 2, installment: 5500, commission: 500 });
       await recordPayments(chitId, 1, 5500, 0, 2);
       await recordPayments(chitId, 2, 5500, 0, 2);
@@ -156,10 +154,10 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       const final = await release(chitId, 2);
       assert.equal(final.amount, 10000);
       assert.equal(final.commission_amount, 500);
-      assert.equal(final.chit_status, "COMPLETED");
-      assert.equal(await balance(adminId) - adminBefore, 500);
+      assert.equal(final.chit_status, "PAYOUT_PENDING");
+      assert.equal(await balance(adminId), adminBefore);
       assert.equal((await overview(chitId)).available_balance, 1500);
-      const [[fees]] = await connection.query("SELECT COUNT(*) AS count FROM fixed_chit_commissions WHERE chit_id = ?", [chitId]);
+      const [[fees]] = await connection.query("SELECT COUNT(*) AS count FROM organizer_commission_obligations WHERE chit_id = ?", [chitId]);
       assert.equal(Number(fees.count), 1);
     });
 
@@ -204,7 +202,7 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       const cf2 = await createGroup({ commission: null });
       assert.equal(await setLegacyGroupCommission(connection, { chitId: cf2, adminId, amount: 0 }), 0);
       await recordPayments(cf2, 1, 10000);
-      assert.equal((await release(cf2)).chit_status, "COMPLETED");
+      assert.equal((await release(cf2)).chit_status, "PAYOUT_PENDING");
       const cf1 = await createGroup({ format: "CF1", commission: null });
       await assert.rejects(setLegacyGroupCommission(connection, { chitId: cf1, adminId, amount: 0 }), /only for CF2/);
     });
@@ -300,17 +298,19 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       const second = await release(chitId, 2);
       assert.equal(second.amount, 9500);
       assert.equal(second.commission_amount, 500);
-      assert.equal(second.chit_status, "COMPLETED");
-      assert.equal(await balance(adminId) - adminBefore, 1000);
+      assert.equal(second.chit_status, "PAYOUT_PENDING");
+      assert.equal(await balance(adminId), adminBefore, "Batch 3 does not credit admin wallet on release");
       const final = await overview(chitId);
       assert.equal(final.available_balance, 0);
       assert.equal(final.commission_pending, 0);
       assert.deepEqual(final.schedule.map((row) => row.commission_amount), [500, 500]);
       const [[fees]] = await connection.query("SELECT COUNT(*) AS count FROM fixed_chit_commissions WHERE chit_id = ?", [chitId]);
       assert.equal(Number(fees.count), 2);
+      const [[commObs]] = await connection.query("SELECT COUNT(*) AS count FROM organizer_commission_obligations WHERE chit_id = ?", [chitId]);
+      assert.equal(Number(commObs.count), 2);
     });
 
-    await t.test("monthly CF1 credits the saved net payout and monthly commission separately", async () => {
+    await t.test("monthly CF1 creates direct net payout and monthly commission obligations", async () => {
       const chitId = await createGroup({ format: "CF1", commission: 500 });
       await connection.query("UPDATE chits SET commission_model = 'MONTHLY_DEDUCTED' WHERE chit_id = ?", [chitId]);
       await connection.query("UPDATE chit_monthly_rules SET payout_amount = 9500 WHERE chit_id = ?", [chitId]);
@@ -318,7 +318,7 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       const result = await release(chitId);
       assert.equal(result.amount, 9500);
       assert.equal(result.commission_amount, 500);
-      assert.equal(result.chit_status, "COMPLETED");
+      assert.equal(result.chit_status, "PAYOUT_PENDING");
     });
 
     await t.test("monthly payout is blocked if collected funds cover only the net amount", async () => {
@@ -356,7 +356,7 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       assert.equal(await syncFixedChitSettlement(connection, await getChit(chitId)), "PAYOUT_PENDING");
       await assert.rejects(release(chitId, 2), /previous month's payout/);
       assert.equal((await release(chitId, 1)).chit_status, "PAYOUT_PENDING");
-      assert.equal((await release(chitId, 2)).chit_status, "COMPLETED");
+      assert.equal((await release(chitId, 2)).chit_status, "PAYOUT_PENDING");
       const [[summary]] = await connection.query("SELECT COUNT(*) AS count, SUM(amount) AS total FROM fixed_chit_payouts WHERE chit_id = ?", [chitId]);
       assert.equal(Number(summary.count), 2);
       assert.equal(Number(summary.total), 20000);
@@ -368,7 +368,7 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       assert.equal((await release(chitId, 1)).chit_status, "ACTIVE");
       await recordPayments(chitId, 2, 5000, 0, 2);
       assert.equal(await syncFixedChitSettlement(connection, await getChit(chitId)), "PAYOUT_PENDING");
-      assert.equal((await release(chitId, 2)).chit_status, "COMPLETED");
+      assert.equal((await release(chitId, 2)).chit_status, "PAYOUT_PENDING");
     });
 
     await t.test("completed groups without payouts are repaired without crediting a wallet", async () => {
@@ -425,7 +425,7 @@ test("non-auction payouts and completion, using rolled-back MySQL fixtures", asy
       assert.equal(Number(group.total_collected), 10200);
       assert.equal(Number(group.total_payouts_released), 10000);
       assert.equal(after.finance.commission_earned - before.finance.commission_earned, 150);
-      assert.equal(after.finance.available_balance - before.finance.available_balance, 150);
+      assert.equal(after.finance.available_balance - before.finance.available_balance, 0);
     });
   } finally {
     await connection.rollback();

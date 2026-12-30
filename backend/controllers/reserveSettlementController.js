@@ -15,7 +15,12 @@ const handle = (closing) => async (req, res) => {
     res.json(result);
   } catch (error) {
     if (connection) await connection.rollback();
-    res.status(error.code === 'ER_DUP_ENTRY' ? 409 : error.status || 500).json({ message: error.code === 'ER_DUP_ENTRY' ? 'This group has already been settled.' : error.message });
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ message: 'This group has already been settled.' });
+    }
+    const status = error.status && error.status < 500 ? error.status : 500;
+    if (status >= 500) console.error('[reserveSettlementController]', error);
+    res.status(status).json({ message: status < 500 ? error.message : 'Unable to process reserve settlement.' });
   } finally { connection?.release(); }
 };
 

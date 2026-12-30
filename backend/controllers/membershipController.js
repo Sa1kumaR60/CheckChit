@@ -5,6 +5,7 @@ const { recordAuditLog } = require("../utils/auditLog");
 const { buildFixedChitSchedule } = require("../utils/fixedChit");
 const { notify } = require('../services/notificationEvents');
 const { JOINED_STATUSES, consumeLimit, endpoint } = require('../services/communicationPolicy');
+const { triggerAutomationEvent } = require('../services/platform/automationRuntimeService');
 
 function fail(message, status = 400) { const error = new Error(message); error.status = status; throw error; }
 async function transaction(work) {
@@ -25,6 +26,8 @@ async function lockChit(connection, chitId, adminId = null) {
   if (!chit) fail("Chit not found", 404);
   if (adminId && Number(chit.admin_id) !== Number(adminId)) fail("Only the organizer can invite members to this group.", 403);
   if (["COMPLETED", "CLOSED", "CANCELLED"].includes(chit.status)) fail("This group no longer accepts members.", 409);
+  await require("../services/groupSubscription").paid(connection, chit);
+  await require("../services/groupSubscription").requireAppliedChanges(connection, chit);
   return chit;
 }
 async function lockParties(connection, adminId, members) {
@@ -45,13 +48,16 @@ async function resolveMember(connection, input) {
   }
   return users[0];
 }
-async function insertInvitation(connection, chit, user, slotMonth = null) {
+async function insertInvitation(connection, chit, user, slotMonth = null, outInvitations = null) {
   const token = crypto.randomBytes(24).toString("hex");
   const [result] = await connection.query("INSERT INTO chit_invitations (chit_id, user_id, invitee_phone, invitee_email, invitation_token, status, expires_at) VALUES (?, ?, ?, ?, ?, 'PENDING', DATE_ADD(NOW(), INTERVAL 7 DAY))", [chit.chit_id, user.user_id, user.phone, user.email, token]);
   if (slotMonth) await connection.query(
     `INSERT INTO chit_member_slots (chit_id, assigned_month, member_name, invitee_phone, invitee_email, member_id, invitation_token, status)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'INVITED')`, [chit.chit_id, slotMonth, user.name, user.phone, user.email, user.user_id, token]);
   await notify(connection, { userId: user.user_id, type: 'INVITATION', key: `invite:${result.insertId}`, chitId: chit.chit_id, actorId: chit.admin_id, payload: { group: chit.group_name, invitationId: result.insertId }, url: '/member', sms: true });
+  if (Array.isArray(outInvitations)) {
+    outInvitations.push({ invitationId: Number(result.insertId), userId: Number(user.user_id), chitId: Number(chit.chit_id) });
+  }
   return token;
 }
 
@@ -89,15 +95,19 @@ exports.configureMemberSlots = async (req, res) => {
       const [previous] = await connection.query("SELECT * FROM chit_invitations WHERE chit_id=? AND status='PENDING'", [chit.chit_id]);
       for (const invitation of previous) await resolveInvitation(connection, chit, invitation, 'CANCELLED');
       if (chit.type === "FIXED") await connection.query("DELETE FROM chit_member_slots WHERE chit_id = ?", [chit.chit_id]);
+      const createdInvitations = [];
       for (const { entry, user } of resolved) {
-        if (user) await insertInvitation(connection, chit, user, chit.type === "FIXED" ? Number(entry.assigned_month) : null);
+        if (user) await insertInvitation(connection, chit, user, chit.type === "FIXED" ? Number(entry.assigned_month) : null, createdInvitations);
         else if (chit.type === "FIXED") await connection.query("INSERT INTO chit_member_slots (chit_id, assigned_month, status) VALUES (?, ?, 'RESERVED')", [chit.chit_id, Number(entry.assigned_month)]);
       }
       await connection.query("UPDATE chits SET status = 'WAITING_MEMBERS' WHERE chit_id = ?", [chit.chit_id]);
       await recordAuditLog(connection, { userId: req.user.id, actionType: "MEMBERS_INVITED", referenceType: "CHIT", referenceId: chit.chit_id, details: { memberIds: members.map(member => member.user_id) } });
-      return { message: "Verified members invited. Empty slots are reserved until a verified member is selected.", chit_id: chit.chit_id, status: "WAITING_MEMBERS" };
+      return { payload: { message: "Verified members invited. Empty slots are reserved until a verified member is selected.", chit_id: chit.chit_id, status: "WAITING_MEMBERS" }, createdInvitations };
     });
-    return res.json(result);
+    for (const inv of result.createdInvitations) {
+      await triggerAutomationEvent(db.promise(), 'CHIT_INVITATION_PENDING', inv);
+    }
+    return res.json(result.payload);
   } catch (error) { return handleError(res, error); }
 };
 
@@ -118,18 +128,22 @@ exports.inviteMember = async (req, res) => {
         SELECT user_id FROM chit_invitations WHERE chit_id=? AND status IN ('PENDING','ACCEPTED')
         UNION SELECT member_id FROM chit_members WHERE chit_id=? AND status <> 'INVITED') occupants`, [chit.chit_id, chit.chit_id]);
       if (Number(count.count) >= Number(chit.total_members)) fail("This group has no available places.", 409);
+      const createdInvitations = [];
       if (chit.type === "FIXED") {
         const month = req.body.assignedMonth == null ? null : Number(req.body.assignedMonth);
         if (month !== null && (!Number.isInteger(month) || month < 1 || month > Number(chit.total_members))) fail('Choose a valid payout month.');
         const [[slot]] = await connection.query("SELECT slot_id FROM chit_member_slots WHERE chit_id = ? AND status = 'RESERVED' AND (? IS NULL OR assigned_month=?) ORDER BY assigned_month LIMIT 1 FOR UPDATE", [chit.chit_id, month, month]);
         if (!slot) fail("No reserved payout slot is available. Configure the member schedule first.", 409);
-        const token = await insertInvitation(connection, chit, member);
+        const token = await insertInvitation(connection, chit, member, null, createdInvitations);
         await connection.query("UPDATE chit_member_slots SET member_id = ?, member_name = ?, invitee_phone = ?, invitee_email = ?, invitation_token = ?, status = 'INVITED' WHERE slot_id = ?", [member.user_id, member.name, member.phone, member.email, token, slot.slot_id]);
-      } else await insertInvitation(connection, chit, member);
+      } else await insertInvitation(connection, chit, member, null, createdInvitations);
       await recordAuditLog(connection, { userId: req.user.id, actionType: "MEMBER_INVITED", referenceType: "CHIT", referenceId: chit.chit_id, details: { memberId: member.user_id } });
-      return { message: "Invitation sent to the verified member." };
+      return { payload: { message: "Invitation sent to the verified member." }, createdInvitations };
     });
-    return res.json(result);
+    for (const inv of result.createdInvitations) {
+      await triggerAutomationEvent(db.promise(), 'CHIT_INVITATION_PENDING', inv);
+    }
+    return res.json(result.payload);
   } catch (error) { return handleError(res, error); }
 };
 
@@ -144,6 +158,8 @@ exports.claimInvitationByToken = async (req, res) => {
       if (!initial) fail("Invitation not found for your account.", 404);
       const [[chit]] = await connection.query('SELECT * FROM chits WHERE chit_id=? FOR UPDATE', [initial.chit_id]);
       if (!chit) fail('Chit not found.', 404);
+      await require("../services/groupSubscription").paid(connection, chit);
+      await require("../services/groupSubscription").requireAppliedChanges(connection, chit);
       const [[invitation]] = await connection.query("SELECT * FROM chit_invitations WHERE invitation_id = ? AND user_id = ? FOR UPDATE", [initial.invitation_id, req.user.id]);
       if (invitation?.status === 'ACCEPTED') return { message: 'You have already joined this group.', chit_id: chit.chit_id };
       if (!invitation || invitation.status !== "PENDING") fail("This invitation is no longer pending.", 409);

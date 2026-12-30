@@ -16,7 +16,9 @@ function validate(input) {
     const block={days,amount:money(b.amount)}; next+=days; return block;
   });
   if(next!==17) fail('Fine block lengths must total 16 days (the 16th through 31st).');
-  return { blocks, monthly_amount: money(input.monthly_amount) };
+  const validated = { blocks, monthly_amount: money(input.monthly_amount) };
+  if (input.prorate_on_partial === true) validated.prorate_on_partial = true;
+  return validated;
 }
 async function policy(db,chitId) {
   const [[row]]=await db.query('SELECT policy_json FROM installment_fine_policies WHERE chit_id=?',[chitId]);
@@ -39,4 +41,19 @@ function calculate(chit,month,date,amount,rules) {
   }
   return {lateFee:fine,totalPayable:roundCurrency(amount+fine),paymentStatus:age>0||(age===0&&Number(date.slice(8))>15)?'LATE_PAYMENT':'PAID_ON_TIME'};
 }
-module.exports={validate,policy,save,calculate};
+function calculateForOutstanding({ chit, month, date, remainingOverduePrincipal, fullPrincipal, rules }) {
+  const remaining = Math.max(0, Number(remainingOverduePrincipal || 0));
+  if (remaining <= 0) {
+    return { lateFee: 0, totalPayable: 0, paymentStatus: 'PAID_ON_TIME' };
+  }
+  if (!rules) {
+    return calculate(chit, month, date, remaining, null);
+  }
+  const base = calculate(chit, month, date, remaining, rules);
+  if (rules.prorate_on_partial === true && Number(fullPrincipal) > 0 && remaining < Number(fullPrincipal)) {
+    const prorated = roundCurrency(base.lateFee * (remaining / Number(fullPrincipal)));
+    return { ...base, lateFee: prorated, totalPayable: roundCurrency(remaining + prorated) };
+  }
+  return base;
+}
+module.exports={validate,policy,save,calculate,calculateForOutstanding};

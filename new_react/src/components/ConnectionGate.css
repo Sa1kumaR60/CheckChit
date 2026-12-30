@@ -1,0 +1,11 @@
+.connection-screen {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: max(1.5rem, env(safe-area-inset-top)) 1.5rem max(1.5rem, env(safe-area-inset-bottom));
+}
+.connection-card { width: min(100%, 30rem); text-align: center; }
+.connection-card h1 { margin-bottom: 1.5rem; }
+.connection-card p { margin: 1rem 0 1.5rem; color: var(--text-secondary); }
+.connection-content[hidden], .connection-content[hidden] dialog { display: none !important; }
+.connection-content[hidden] dialog::backdrop { display: none; }

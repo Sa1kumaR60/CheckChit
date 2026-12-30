@@ -134,9 +134,7 @@ const releaseFixedPayout = async (connection, { chitId, installmentNumber, admin
   if (previewOnly || reviewToken !== undefined) {
     settlement = await require('../services/fixedPayoutAccounts').preview(connection,{chitId,installmentNumber,adminId});
     if (previewOnly) return settlement;
-    if (process.env.NODE_ENV === 'production') throw payoutError('Live payout transfers are not configured.');
     if (reviewToken !== settlement.preview_token) throw payoutError('Payout figures changed. Review the latest payout before confirming.',409);
-    if (!settlement.can_release) throw payoutError('Admin available wallet cannot cover the shortfall.');
   }
   const month = Number(installmentNumber);
   if (!Number.isInteger(month) || month < 1) throw payoutError("Payout month must be a positive whole number.");
@@ -183,44 +181,62 @@ const releaseFixedPayout = async (connection, { chitId, installmentNumber, admin
   if (["LOCKED", "SETTLED", "CANCELLED"].includes(pool.status)) {
     throw payoutError("This month's collection pool is already allocated.", 409);
   }
-  const [wallets] = await connection.query(
-    "SELECT * FROM wallets WHERE user_id IN (?, ?) ORDER BY user_id FOR UPDATE",
-    [scheduled.member_id, adminId]
-  );
-  const wallet = wallets.find((row) => Number(row.user_id) === Number(scheduled.member_id));
-  const adminWallet = wallets.find((row) => Number(row.user_id) === Number(adminId));
-  if (!wallet) throw payoutError("Member wallet not found", 404);
-  if (scheduled.commission_amount > 0 && !adminWallet) throw payoutError("Admin wallet not found", 404);
+  const netAmount = settlement?.net_payout ?? scheduled.payout_amount;
+  const withheldAmount = settlement?.withheld ?? 0;
+  const reservationPref = ["FLEX", "CASH", "BANK"].includes(String(settlement?.reservation_preference || "FLEX").toUpperCase())
+    ? String(settlement?.reservation_preference || "FLEX").toUpperCase()
+    : "FLEX";
+  const initialPayoutStatus = toPaise(netAmount) === 0 ? "COMPLETED" : "PENDING";
 
   const [result] = await connection.query(
-    `INSERT INTO fixed_chit_payouts (chit_id, installment_number, member_id, pool_id, amount, released_by)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [chitId, month, scheduled.member_id, pool.pool_id, scheduled.payout_amount, adminId]
+    `INSERT INTO fixed_chit_payouts (
+       chit_id, installment_number, member_id, pool_id, amount,
+       configured_payout_amount, offset_withheld_amount, net_prize_obligation,
+       reservation_preference, payout_status, settlement_mode, payout_completed_at, released_by
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DIRECT_PAYOUT', CASE WHEN ? = 'COMPLETED' THEN NOW() ELSE NULL END, ?)`,
+    [
+      chitId,
+      month,
+      scheduled.member_id,
+      pool.pool_id,
+      scheduled.payout_amount,
+      scheduled.payout_amount,
+      withheldAmount,
+      netAmount,
+      reservationPref,
+      initialPayoutStatus,
+      initialPayoutStatus,
+      adminId,
+    ]
   );
-  if (settlement) await require('../services/fixedPayoutAccounts').book(connection,chit,result.insertId,settlement);
-  const netAmount = settlement?.net_payout ?? scheduled.payout_amount;
-  await connection.query("UPDATE wallets SET balance = balance + ? WHERE wallet_id = ?", [netAmount, wallet.wallet_id]);
-  await connection.query(
-    `INSERT INTO transactions (wallet_id, amount, type, reference_id, reference_type, description)
-     VALUES (?, ?, 'FIXED_PAYOUT', ?, 'CHIT', ?)`,
-    [wallet.wallet_id, netAmount, chitId, `${chit.chit_format} payout for ${chit.group_name}, Month ${month}`.slice(0, 255)]
-  );
+  if (settlement) await require('../services/fixedPayoutAccounts').book(connection, chit, result.insertId, settlement);
   await connection.query(
     "UPDATE monthly_pools SET winner_payout = ?, commission_amount = ?, status = 'SETTLED', approved_by = ?, approved_at = NOW() WHERE pool_id = ?",
     [netAmount, scheduled.commission_amount, adminId, pool.pool_id]
   );
   if (scheduled.commission_amount > 0) {
+    const sourceKind = chit.commission_model === "MONTHLY_DEDUCTED" ? "FIXED_MONTHLY" : "FIXED_GROUP_CF2";
     await connection.query(
       "INSERT INTO fixed_chit_commissions (chit_id, pool_id, amount, released_by) VALUES (?, ?, ?, ?)",
       [chitId, pool.pool_id, scheduled.commission_amount, adminId]
     );
-    await connection.query("UPDATE wallets SET balance = balance + ? WHERE wallet_id = ?", [scheduled.commission_amount, adminWallet.wallet_id]);
     await connection.query(
-      `INSERT INTO transactions (wallet_id, amount, type, reference_id, reference_type, description)
-       VALUES (?, ?, 'COMMISSION', ?, 'CHIT', ?)`,
-      [adminWallet.wallet_id, scheduled.commission_amount, chitId, (chit.commission_model === "MONTHLY_DEDUCTED"
-        ? `Monthly ${chit.chit_format} admin commission for ${chit.group_name}, Month ${month}`
-        : `One-time CF2 admin commission for ${chit.group_name}`).slice(0, 255)]
+      `INSERT INTO organizer_commission_obligations (
+         chit_id, organizer_id, source_kind, unique_source_key, fixed_payout_id, pool_id,
+         installment_number, gross_commission_amount, status, settlement_mode, client_request_key, created_by
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', 'DIRECT_PAYOUT', ?, ?)`,
+      [
+        chitId,
+        adminId,
+        sourceKind,
+        `FIXED:${result.insertId}`,
+        result.insertId,
+        pool.pool_id,
+        month,
+        scheduled.commission_amount,
+        `comm-fix-${result.insertId}`,
+        adminId,
+      ]
     );
     await recordAuditLog(connection, {
       userId: adminId,
@@ -229,7 +245,8 @@ const releaseFixedPayout = async (connection, { chitId, installmentNumber, admin
       referenceId: Number(chitId),
       details: { amount: scheduled.commission_amount, installment_number: month,
         frequency: chit.commission_model === "MONTHLY_DEDUCTED" ? "MONTHLY" : "ONCE_PER_GROUP",
-        source: chit.commission_model === "MONTHLY_DEDUCTED" ? "PAYOUT_DEDUCTION" : "GROUP_COLLECTIONS" },
+        source: chit.commission_model === "MONTHLY_DEDUCTED" ? "PAYOUT_DEDUCTION" : "GROUP_COLLECTIONS",
+        settlement_mode: "DIRECT_PAYOUT" },
     });
   }
   await recordAuditLog(connection, {
@@ -239,13 +256,12 @@ const releaseFixedPayout = async (connection, { chitId, installmentNumber, admin
     referenceId: Number(chitId),
     details: { payout_id: result.insertId, installment_number: month, member_id: scheduled.member_id,
       amount: netAmount, deductions: settlement?.deductions || [], admin_funding: settlement?.admin_funding || 0, gross_payout_amount: scheduled.gross_payout_amount,
-      commission_amount: scheduled.commission_amount, chit_format: chit.chit_format },
+      commission_amount: scheduled.commission_amount, chit_format: chit.chit_format, settlement_mode: "DIRECT_PAYOUT" },
   });
-  await require('../services/fixedPayoutAccounts').repay(connection,chit);
   const status = await syncFixedChitSettlement(connection, chit);
-  return { payout_id: result.insertId, member_id: scheduled.member_id, amount: netAmount, configured_payout: scheduled.payout_amount, withheld: settlement?.withheld || 0,
+  return { payout_id: result.insertId, member_id: scheduled.member_id, amount: netAmount, configured_payout: scheduled.payout_amount, withheld: withheldAmount,
     gross_payout_amount: scheduled.gross_payout_amount, commission_amount: scheduled.commission_amount,
-    installment_number: month, chit_status: status };
+    installment_number: month, chit_status: status, settlement_mode: "DIRECT_PAYOUT" };
 };
 
 module.exports = { getFixedPayoutOverview, releaseFixedPayout };

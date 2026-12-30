@@ -7,8 +7,11 @@ const { releaseReserveCommissions } = require('./cf2Reserve');
 const placeholders = COUNTED_MEMBER_STATUSES.map(() => "?").join(", ");
 
 // Called with the chit row locked, in the payment or payout transaction.
-const syncFixedChitSettlement = async (connection, chit) => {
-  if (chit.type !== "FIXED" || chit.status === "CLOSED") return chit.status;
+const syncFixedChitSettlement = async (connection, chitOrId) => {
+  const chit = typeof chitOrId === "object" && chitOrId !== null
+    ? chitOrId
+    : (await connection.query("SELECT * FROM chits WHERE chit_id = ?", [chitOrId]))[0][0];
+  if (!chit || chit.type !== "FIXED" || chit.status === "CLOSED") return chit?.status || null;
   if (isReserveChit(chit)) await releaseReserveCommissions(connection, chit);
 
   const duration = Number(chit.duration_months);
@@ -59,10 +62,50 @@ const syncFixedChitSettlement = async (connection, chit) => {
   }
 
   const extra = await require('../services/fixedPayoutAccounts').adjustments(connection,chit.chit_id);
-  commissionSettled = commissionSettled && extra.funding === 0;
-  const nextStatus = fullyPaid
-    ? (fullyReleased && commissionSettled && !isReserveChit(chit) ? "COMPLETED" : "PAYOUT_PENDING")
-    : (["COMPLETED", "PAYOUT_PENDING"].includes(chit.status) ? "ACTIVE" : chit.status);
+  const [[openDirectPayouts]] = await connection.query(
+    "SELECT COUNT(*) AS cnt FROM fixed_chit_payouts WHERE chit_id = ? AND settlement_mode = 'DIRECT_PAYOUT' AND payout_status <> 'COMPLETED'",
+    [chit.chit_id]
+  );
+  const [[openDirectComms]] = await connection.query(
+    "SELECT COUNT(*) AS cnt FROM organizer_commission_obligations WHERE chit_id = ? AND status <> 'COMPLETED'",
+    [chit.chit_id]
+  );
+  const [[openAdvances]] = await connection.query(
+    "SELECT COUNT(*) AS cnt FROM organizer_advances WHERE chit_id = ? AND status IN ('AUTHORIZED_UNFUNDED','PENDING_VERIFICATION','CONFIRMED_UNCONSUMED','PARTIALLY_CONSUMED','FULLY_CONSUMED','PARTIALLY_REPAID')",
+    [chit.chit_id]
+  );
+  const [[openTransfers]] = await connection.query(
+    "SELECT COUNT(*) AS cnt FROM inter_group_transfers WHERE (source_chit_id = ? OR destination_chit_id = ?) AND status IN ('PENDING','IN_TRANSIT','DISPUTED','REJECTED_UNRESOLVED')",
+    [chit.chit_id, chit.chit_id]
+  );
+  const [[openTreasury]] = await connection.query(
+    "SELECT COUNT(*) AS cnt FROM group_treasury_conversions WHERE chit_id = ? AND status IN ('PENDING_VERIFICATION','DISPUTED')",
+    [chit.chit_id]
+  );
+  const [[unrecDisb]] = await connection.query(
+    "SELECT COUNT(*) AS cnt FROM payout_disbursement_transactions WHERE chit_id = ? AND funds_left_custody = 1 AND status IN ('REVERSED','FAILED_AFTER_DEBIT') AND amount > recovered_amount",
+    [chit.chit_id]
+  );
+  const [[cf2Settlement]] = isReserveChit(chit)
+    ? await connection.query("SELECT settlement_status FROM fixed_chit_final_settlements WHERE chit_id = ?", [chit.chit_id])
+    : [[null]];
+  const allDirectSettled =
+    Number(openDirectPayouts?.cnt || 0) === 0 &&
+    Number(openDirectComms?.cnt || 0) === 0 &&
+    Number(openAdvances?.cnt || 0) === 0 &&
+    Number(openTransfers?.cnt || 0) === 0 &&
+    Number(openTreasury?.cnt || 0) === 0 &&
+    Number(unrecDisb?.cnt || 0) === 0;
+  commissionSettled = commissionSettled && extra.funding === 0 && allDirectSettled;
+
+  let nextStatus;
+  if (isReserveChit(chit) && cf2Settlement?.settlement_status === "CLOSED" && fullyPaid && fullyReleased && allDirectSettled) {
+    nextStatus = "CLOSED";
+  } else {
+    nextStatus = fullyPaid
+      ? (fullyReleased && commissionSettled && !isReserveChit(chit) ? "COMPLETED" : "PAYOUT_PENDING")
+      : (["COMPLETED", "PAYOUT_PENDING"].includes(chit.status) ? "ACTIVE" : chit.status);
+  }
 
   if (nextStatus !== chit.status) {
     await connection.query("UPDATE chits SET status = ? WHERE chit_id = ?", [nextStatus, chit.chit_id]);
@@ -70,7 +113,7 @@ const syncFixedChitSettlement = async (connection, chit) => {
       await connection.query(
         `UPDATE chit_members SET status = ?, unpaid_streak = 0
          WHERE chit_id = ? AND status IN (${placeholders})`,
-        [nextStatus === "COMPLETED" ? "COMPLETED" : "PAID_CURRENT", chit.chit_id, ...COUNTED_MEMBER_STATUSES]
+        [nextStatus === "COMPLETED" || nextStatus === "CLOSED" ? "COMPLETED" : "PAID_CURRENT", chit.chit_id, ...COUNTED_MEMBER_STATUSES]
       );
     }
     await recordAuditLog(connection, {

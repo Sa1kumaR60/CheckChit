@@ -6,7 +6,7 @@ function attachLiveUpdates(server, pool) {
   const verify = token => authenticateToken(pool, token);
   server.on('upgrade', (req, socket, head) => {
     let allowed = false;
-    try { const origin = new URL(req.headers.origin); allowed = origin.host === req.headers.host || origin.origin === process.env.FRONTEND_URL; } catch { /* Reject missing origin. */ }
+    try { const origin = new URL(req.headers.origin); allowed = origin.host === req.headers.host || require('./clientAccess').allowedOrigin(req.headers.origin); } catch { /* Reject missing origin. */ }
     if (req.url !== '/api/live' || !allowed || wss.clients.size >= 100) return socket.destroy();
     wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws));
   });

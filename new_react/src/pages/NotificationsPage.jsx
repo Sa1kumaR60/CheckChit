@@ -5,7 +5,7 @@ import { getRole } from '../utils/authStorage';
 import { useLanguage } from '../languageContext';
 const smsLabels={QUEUED:'Queued',PROCESSING:'Processing',ACCEPTED:'Accepted by SMS provider',DELIVERED:'Delivered',FAILED:'Delivery failed',UNAVAILABLE:'Service not connected',SKIPPED:'Not sent'};
 const failureLabels={PHONE_NOT_VERIFIED:'Phone not verified',CONTACT_NOT_VERIFIED:'Phone not verified',PREFERENCE:'SMS preference disabled',DELIVERY_UNKNOWN:'Delivery outcome unknown',PROVIDER_REJECTED:'Provider rejected delivery',INSTALLMENT_PAID:'Installment already paid',INVITATION_RESOLVED:'Invitation resolved'};
-const typeLabels={SECURITY_ALERT:'Security alert',GROUP_UPDATE:'Group update',INVITATION:'Invitation',PAYMENT:'Payment',PAYOUT:'Payout',REMINDER:'Payment reminder',KYC_STATUS:'Identity verification',FUNDING:'Wallet funding',TRANSFER:'Transfer',ANNOUNCEMENT:'Announcement'};
+const typeLabels={SECURITY_ALERT:'Security alert',GROUP_UPDATE:'Group update',INVITATION:'Invitation',PAYMENT:'Payment',PAYOUT:'Payout',REMINDER:'Payment reminder',KYC_STATUS:'Identity verification',TRANSFER:'Transfer',ANNOUNCEMENT:'Announcement'};
 export default function NotificationsPage(){
   const {t,locale}=useLanguage(); const [rows,setRows]=useState([]);const [sent,setSent]=useState([]);const [tab,setTab]=useState('inbox');const [unread,setUnread]=useState(false);const [preferences,setPreferences]=useState(null);const [error,setError]=useState('');const [more,setMore]=useState(false);
   const load=useCallback(async()=>{const [n,p]=await Promise.all([api.get('/notifications'),api.get('/notifications/preferences')]);setRows(n.data);setMore(n.data.length===50);setPreferences(p.data);},[]);

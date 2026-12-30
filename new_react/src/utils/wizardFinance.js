@@ -26,12 +26,12 @@ export function previewFixedSchedule(form, rules) {
   const monthProjections = rules.map((rule, index) => {
     const before = Number(form.chit_format === "CF1" ? form.monthly_installment : rule.fixed_installment_amount);
     const after = Number(form.post_availing_installment);
-    const net = form.chit_format === "CF1" ? paise(rule.payout_amount) : paise(form.chit_value);
+    const collection = (members - index) * paise(before) + index * paise(after);
+    const net = form.chit_format === "CF1" ? collection - commission : paise(form.chit_value);
     const rowErrors = [];
     if (!Number.isFinite(before) || before <= 0) rowErrors.push("Enter a positive installment before availing.");
     if (!Number.isFinite(after) || after <= 0) rowErrors.push("Enter a positive post-availing installment.");
     if (!Number.isSafeInteger(net) || net <= 0) rowErrors.push("Net member payout must be positive.");
-    const collection = (members - index) * paise(before) + index * paise(after);
     const gross = net + (reserve ? 0 : commission);
     const opening = balance;
     balance += collection - gross;

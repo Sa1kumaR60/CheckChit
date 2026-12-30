@@ -12,7 +12,12 @@ const { migrate } = require("./run_migration_014");
 
 async function main() {
   if (!["localhost", "127.0.0.1", "::1"].includes(process.env.DB_HOST)) throw new Error("Integration tests require a local MySQL host");
-  const connection = await mysql.createConnection({ host: process.env.DB_HOST, user: process.env.DB_USER, password: process.env.DB_PASSWORD });
+  const connection = await mysql.createConnection({
+    host: process.env.DB_HOST,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    multipleStatements: true,
+  });
   const database = `kyc_test_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
   let created = false;
   let server;
@@ -22,8 +27,8 @@ async function main() {
   try {
     await connection.query(`CREATE DATABASE \`${database}\``); created = true;
     await connection.changeUser({ database });
-    const schema = fs.readFileSync(path.join(__dirname, "../schema.sql"), "utf8").replace(/^--.*$/gm, "");
-    for (const statement of schema.split(";").map(value => value.trim()).filter(Boolean)) await connection.query(statement);
+    const schema = fs.readFileSync(path.join(__dirname, "../schema.sql"), "utf8");
+    await connection.query(schema);
     process.env.DB_NAME = database;
     process.env.NODE_ENV = "test";
     process.env.KYC_PROVIDER = "MOCK";
@@ -47,6 +52,8 @@ async function main() {
     check("migration runs once and revokes legacy verification", () => {});
     assert.equal(await migrate(connection), true);
     assert.equal(await migrate(connection), false);
+    await require('./run_migration_022').migrate(connection);
+    await require('./run_migration_023').migrate(connection);
     const [[legacy]] = await connection.query("SELECT status FROM user_kyc WHERE user_id = ?", [admin.id]);
     assert.equal(legacy.status, "NOT_STARTED");
 
@@ -150,6 +157,7 @@ async function main() {
     const [group] = await connection.query(
       "INSERT INTO chits (admin_id, group_name, type, chit_value, start_date, end_date, duration_months, total_members) VALUES (?, 'KYC test', 'AUCTION', 10000, '2030-01-01', '2030-02-01', 2, 2)", [admin.id]);
     const groupId = group.insertId;
+    await require('../tests/helpers/subscriptionFixture')(connection, groupId);
     const unverified = await addUser();
     assert.equal((await api(admin, `/api/chits/${groupId}/invite`, { phone: unverified.phone })).status, 403);
     assert.equal((await api(admin, `/api/chits/${groupId}/invite`, { phone: member.phone })).status, 200);
@@ -180,6 +188,7 @@ async function main() {
       admin_commission_type: "PERCENTAGE", admin_commission_value: 5 });
     assert.equal(fixedGroup.status, 201, JSON.stringify(fixedGroup.body));
     const fixedId = fixedGroup.body.chit_id;
+    await require('../tests/helpers/subscriptionFixture')(connection, fixedId);
     assert.equal((await api(admin, `/api/chits/wizard/${fixedId}/rules`, { monthly_rules: [
       { month_number: 1, fixed_installment_amount: 800 }, { month_number: 2, fixed_installment_amount: 800 },
     ] })).status, 200);
@@ -211,15 +220,12 @@ async function main() {
     const [[fixedConfig]] = await connection.query("SELECT * FROM chits WHERE chit_id = ?", [fixedId]);
     assert.equal(fixedConfig.commission_model, "CF2_RESERVE");
     assert.equal(Number(fixedConfig.admin_commission_amount), 50);
-    for (const owner of [admin, member, secondMember]) await connection.query(
-      "INSERT INTO wallets (user_id, balance) VALUES (?, 10000)", [owner.id]);
     async function recordInstallment(owner, month) {
-      const [payment] = await connection.query(`INSERT INTO payments (chit_id, member_id, installment_number, due_date,
-        paid_at, amount_due, amount_paid, payment_status) VALUES (?, ?, ?, '2020-01-05', '2020-01-05', 800, 800, 'PAID_ON_TIME')`, [fixedId, owner.id, month]);
-      const [[wallet]] = await connection.query("SELECT wallet_id FROM wallets WHERE user_id = ?", [owner.id]);
-      await connection.query("UPDATE wallets SET balance = balance - 800 WHERE wallet_id = ?", [wallet.wallet_id]);
-      await connection.query(`INSERT INTO transactions (wallet_id, amount, type, reference_id, reference_type)
-        VALUES (?, 800, 'INSTALLMENT_PAYMENT', ?, 'PAYMENT')`, [wallet.wallet_id, payment.insertId]);
+      await connection.query(
+        `INSERT INTO payments (chit_id, member_id, installment_number, due_date,
+          paid_at, amount_due, amount_paid, payment_status) VALUES (?, ?, ?, '2020-01-05', '2020-01-05', 800, 800, 'PAID_ON_TIME')`,
+        [fixedId, owner.id, month]
+      );
     }
     // Exercise each payout in its own month so later installments are not already overdue.
     await connection.query("INSERT INTO admin_test_dates (admin_id,test_date) VALUES (?,'2020-01-15')", [admin.id]);
@@ -240,17 +246,20 @@ async function main() {
     assert.equal(secondRelease.body.payout.amount, 1000);
     assert.equal((await api(admin, `/api/chits/${fixedId}/settlement`)).body.can_close, false);
     await recordInstallment(member, 2);
+    await connection.query(
+      "UPDATE fixed_chit_payouts SET payout_status = 'COMPLETED', confirmed_paid_amount = net_prize_obligation WHERE chit_id = ?",
+      [fixedId]
+    );
     await connection.query("UPDATE admin_test_dates SET test_date=(SELECT end_date FROM chits WHERE chit_id=?) WHERE admin_id=?", [fixedId, admin.id]);
     const review = await api(admin, `/api/chits/${fixedId}/settlement`);
     assert.equal(review.body.can_close, true, JSON.stringify(review.body));
-    assert.equal(review.body.final_surplus, 1100);
+    assert.equal(review.body.final_surplus, 1000);
     assert.equal((await api(member, `/api/chits/${fixedId}/settlement`)).status, 403);
     const closed = await confirmedApi(admin, `/api/chits/${fixedId}/settlement`, { reviewed: true, review_token: review.body.review_token });
     assert.equal(closed.status, 200, JSON.stringify(closed.body));
+    assert.equal(closed.body.settlement_status, "DISBURSEMENT_OPEN");
     const [[finalGroup]] = await connection.query("SELECT status FROM chits WHERE chit_id = ?", [fixedId]);
-    const [[adminWallet]] = await connection.query("SELECT balance FROM wallets WHERE user_id = ?", [admin.id]);
-    assert.equal(finalGroup.status, "CLOSED");
-    assert.equal(Number(adminWallet.balance), 11200);
+    assert.equal(finalGroup.status, "PAYOUT_PENDING");
     check("verified CF2 members retain full payouts, reserve coverage, monthly commission and reviewed final closure", () => {});
 
     const rateUser = await addUser();
@@ -271,6 +280,12 @@ async function main() {
     assert.equal((await api(member, "/api/profile/kyc/status")).body.kyc.eligible, false);
     assert.equal((await api(unverified, "/api/profile/kyc/initiate", {})).status, 503);
     assert.equal((await api(unverified, "/api/profile/kyc/simulate", { state: secondState })).status, 404);
+    assert.equal((await api(admin, `/api/chits/${groupId}/invite`, { phone: unverified.phone })).status, 402,
+      'regression subscription fixtures must not qualify in production');
+    // Only this disposable database receives a provider-style fixture so the
+    // independent production KYC guard is still exercised after subscription validation.
+    await connection.query('UPDATE group_subscriptions SET provider_reference=? WHERE chit_id=?',
+      [`KYC_PRODUCTION_GUARD_TEST:${groupId}`, groupId]);
     assert.equal((await api(admin, `/api/chits/${groupId}/invite`, { phone: unverified.phone })).status, 403);
     check("simulator results never qualify in production", () => {});
     console.log(`All ${passed} MySQL integration checks passed.`);

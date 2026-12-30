@@ -83,7 +83,7 @@ function fixture() {
       if (sql.startsWith("INSERT INTO avatar_rate_limits")) { rates.set(args[0], (rates.get(args[0]) || 0) + 1); return [{ affectedRows: 1 }]; }
       if (sql.startsWith("SELECT attempts")) return [[{ attempts: rates.get(args[0]) || 0, retry_after: 600 }]];
       if (sql.includes("FROM users WHERE user_id")) { const user = users.get(Number(args[0])); return [user ? [{ ...user }] : []]; }
-      if (sql.includes("FROM user_kyc") || sql.includes("FROM wallets")) return [[]];
+      if (sql.includes("FROM user_kyc") || sql.includes("FROM historical_wallet_archive")) return [[]];
       throw new Error(`Unhandled pool SQL: ${sql}`);
     },
   };

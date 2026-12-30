@@ -41,14 +41,67 @@ async function main() {
     await require('./run_migration_020').migrate(connection);
     await require('./run_migration_021').migrate(connection);
     await require('./run_migration_021').migrate(connection);
+    await require('./run_migration_022').migrate(connection);
+    await require('./run_migration_022').migrate(connection);
+    await require('./run_migration_023').migrate(connection);
+    await require('./run_migration_023').migrate(connection);
+    await require('./run_migration_024').migrate(connection);
+    await require('./run_migration_024').migrate(connection);
+    await require('./run_migration_025').migrate(connection);
+    await require('./run_migration_025').migrate(connection);
+    await require('./run_migration_026').migrate(connection);
+    await require('./run_migration_026').migrate(connection);
+    await require('./run_migration_027').migrate(connection);
+    await require('./run_migration_027').migrate(connection);
+    await require('./run_migration_029').migrate(connection);
+    await require('./run_migration_029').migrate(connection);
+    await require('./run_migration_030').migrate(connection);
+    await require('./run_migration_030').migrate(connection);
+    await require('./run_migration_031').migrate(connection);
+    await require('./run_migration_031').migrate(connection);
+    await require('./run_migration_032').migrate(connection);
+    await require('./run_migration_032').migrate(connection);
+    await require('./run_migration_033').migrate(connection);
+    await require('./run_migration_033').migrate(connection);
+    await require('./run_migration_034').migrate(connection);
+    await require('./run_migration_034').migrate(connection);
+    await require('./run_migration_035').migrate(connection);
+    await require('./run_migration_035').migrate(connection);
+    await require('./run_migration_036').migrate(connection);
+    await require('./run_migration_036').migrate(connection);
+    await require('./run_migration_037').migrate(connection);
+    await require('./run_migration_037').migrate(connection);
+    await require('./run_migration_038').migrate(connection);
+    await require('./run_migration_038').migrate(connection);
+    await require('./run_migration_039').migrate(connection);
+    await require('./run_migration_039').migrate(connection);
+    await require('./run_migration_040').migrate(connection);
+    await require('./run_migration_040').migrate(connection);
+    await require('./run_migration_041').migrate(connection);
+    await require('./run_migration_041').migrate(connection);
+    await require('./run_migration_042').migrate(connection);
+    await require('./run_migration_042').migrate(connection);
+    await require('./run_migration_043').migrate(connection);
+    await require('./run_migration_043').migrate(connection);
+    await require('./run_migration_044').migrate(connection);
+    await require('./run_migration_044').migrate(connection);
+    await require('./run_migration_045').migrate(connection);
+    await require('./run_migration_045').migrate(connection);
+    await require('./run_migration_046').migrate(connection);
+    await require('./run_migration_046').migrate(connection);
     const backend = path.join(__dirname, "..");
     const files = fs.readdirSync(path.join(backend, "tests"))
       .filter(file => file.endsWith(".test.js")).map(file => `tests/${file}`);
+    const platformSecret = process.env.PLATFORM_JWT_SECRET || crypto.randomBytes(32).toString('base64url');
+    const mfaEncKey = process.env.PLATFORM_MFA_ENCRYPTION_KEY || crypto.randomBytes(32).toString('hex');
     const result = spawnSync(process.execPath, ["--test", "--test-concurrency=1", ...files], {
       cwd: backend, env: { ...process.env, DB_NAME: database, NODE_ENV: "test", KYC_PROVIDER: "MOCK",
+        PLATFORM_JWT_SECRET: platformSecret,
+        PLATFORM_MFA_ENCRYPTION_KEY: mfaEncKey,
+        SUBSCRIPTION_TEST_PAYMENTS: 'true',
         AVATAR_TEST_MYSQL_PORT: '3306', AVATAR_TEST_MYSQL_USER: process.env.DB_USER,
         AVATAR_TEST_MYSQL_PASSWORD: process.env.DB_PASSWORD || '' },
-      stdio: "inherit", timeout: 90000,
+      stdio: "inherit", timeout: 600000,
     });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;

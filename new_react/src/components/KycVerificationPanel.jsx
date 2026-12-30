@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { initiateKyc } from "../api/profileApi";
+import { useNavigate } from 'react-router-dom';
 
 export default function KycVerificationPanel({ kyc, history = [] }) {
+  const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   const simulated = kyc?.mode === "SIMULATED";
@@ -10,9 +12,20 @@ export default function KycVerificationPanel({ kyc, history = [] }) {
     setError("");
     try {
       const result = await initiateKyc();
-      window.location.assign(result.redirectUrl);
+      if (result.mode === 'SIMULATED') {
+        const target = new URL(result.redirectUrl, window.location.origin);
+        const state = target.searchParams.get('state');
+        if (target.pathname !== '/kyc/simulator' || !state || state.length > 2048) {
+          throw new Error('Invalid simulation link. Please start a new session.');
+        }
+        // The API may use the desktop frontend origin. Stay inside this app's
+        // router so native in-memory authentication survives the simulation.
+        navigate(`/kyc/simulator?${new URLSearchParams({ state })}`);
+      } else {
+        window.location.assign(result.redirectUrl);
+      }
     } catch (error) {
-      setError(error.response?.data?.message || "Unable to start verification.");
+      setError(error.response?.data?.message || error.message || "Unable to start verification.");
       setStarting(false);
     }
   };

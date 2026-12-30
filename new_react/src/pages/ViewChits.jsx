@@ -1,3 +1,4 @@
+import SubscriptionReviews from "../components/SubscriptionReviews";
 import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -32,7 +33,7 @@ function ViewChits() {
     <div>
       {/* Navbar */}
       <nav className="navbar">
-        <div className="nav-brand">🪙 Smart Chit Fund</div>
+        <div className="nav-brand">Checkchit</div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate("/member")}>
             {t("Dashboard")}
@@ -41,6 +42,7 @@ function ViewChits() {
       </nav>
 
       <div className="glass-container">
+        <SubscriptionReviews />
         <div className="view-header">
           <div className="view-title-area">
             <h1>Browse Active Chit Groups</h1>

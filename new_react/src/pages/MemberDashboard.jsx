@@ -1,7 +1,7 @@
+import ResponsiveTable from "../components/ResponsiveTable";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getMemberDashboard } from "../api/dashboardApi";
-import { getWalletDetails } from "../api/walletApi";
 import {
   getInvitations,
   acceptInvitation,
@@ -19,7 +19,6 @@ function MemberDashboard() {
   const [joining,setJoining]=useState(null);
   const navigate = useNavigate();
   const [dashboard, setDashboard] = useState(null);
-  const [wallet, setWallet] = useState(null);
   const [invitations, setInvitations] = useState([]);
   const [errorMessage, setErrorMessage] = useState("");
   const [user] = useState(() => getStoredUser());
@@ -34,9 +33,6 @@ function MemberDashboard() {
     try {
       const dbData = await getMemberDashboard();
       setDashboard(dbData);
-      
-      const walletData = await getWalletDetails();
-      setWallet(walletData.wallet);
 
       const invs = await getInvitations();
       setInvitations(invs);
@@ -116,15 +112,14 @@ function MemberDashboard() {
     <div>
       {/* Navbar */}
       <nav className="navbar">
-        <div className="nav-brand">🪙 Smart Chit Fund</div>
+        <div className="nav-brand">Checkchit</div>
         <div className="nav-links">
           <div className="nav-user">
             <span>Welcome, <strong>{user?.name || "Member"}</strong></span>
             <span style={{ color: "var(--text-muted)" }}>|</span>
             <span>ID: <code>#{user?.id}</code></span>
           </div>
-          <button className="btn btn-secondary" onClick={() => navigate("/profile")}>👤 My Profile</button>
-          <button className="btn btn-secondary" onClick={() => navigate("/wallet")}>{t("My Wallet")}</button>
+          <button className="btn btn-secondary" onClick={() => navigate("/profile")}>Profile</button>
           <button className="btn btn-danger" style={{ padding: "0.5rem 1rem", fontSize: "0.85rem" }} onClick={logout}>{t("Logout")}</button>
         </div>
       </nav>
@@ -134,11 +129,11 @@ function MemberDashboard() {
         <div className="view-header">
           <div className="view-title-area">
             <h1>{t("Member Dashboard")}</h1>
-            <p className="view-subtitle">Monitor your chit memberships, dues, transaction history, and active bidding auctions.</p>
+            <p className="view-subtitle">Your groups, payments and upcoming payouts.</p>
           </div>
-          <div className="btn-group">
-            <button className="btn btn-secondary" onClick={() => navigate("/payments")}>Make Installment Payment</button>
-            <button className="btn btn-secondary" onClick={() => navigate("/auctions")}>Participate in Auctions</button>
+          <div className="btn-group dashboard-actions">
+            <button className="btn btn-secondary" onClick={() => navigate("/payments")}>Pay installment</button>
+            <button className="btn btn-secondary" onClick={() => navigate("/auctions")}>Auctions</button>
           </div>
         </div>
 
@@ -148,16 +143,6 @@ function MemberDashboard() {
         {dashboard && (
           <>
             <div className="stats-grid">
-              <div className="stat-card success" onClick={() => navigate("/wallet")} style={{ cursor: "pointer" }}>
-                <span className="stat-label">Wallet Balance</span>
-                <span className="stat-value" style={{ color: "var(--success)" }}>
-                  ₹{wallet ? Number(wallet.balance).toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "0.00"}
-                </span>
-                <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
-                  Click to manage wallet
-                </span>
-              </div>
-
               <div className="stat-card primary">
                 <span className="stat-label">Joined Chits</span>
                 <span className="stat-value">{dashboard.totals.joinedChits}</span>
@@ -202,15 +187,15 @@ function MemberDashboard() {
 
             {/* Claim Invitation Code Box */}
             <div className="glass-card" style={{ marginTop: "2rem", padding: "1.25rem", background: "rgba(255,255,255,0.02)" }}>
-              <h3 style={{ fontSize: "1.1rem", marginBottom: "0.5rem" }}>🎟️ Have an Invitation Token or Payout Month Slot?</h3>
+              <h3 style={{ fontSize: "1.1rem", marginBottom: "0.5rem" }}>Join a group</h3>
               <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginBottom: "1rem" }}>
-                If an administrator sent you a token or invited your phone number to a Fixed/Auction Chit Group, enter it below to claim your slot.
+                Enter the invitation code shared by your admin.
               </p>
-              <form onSubmit={handleClaimToken} style={{ display: "flex", gap: "1rem" }}>
+              <form className="inline-form" onSubmit={handleClaimToken} style={{ display: "flex", gap: "1rem" }}>
                 <input
                   type="text"
                   className="form-input"
-                  placeholder="Paste Invitation Token or Code..."
+                  placeholder="Invitation code"
                   value={tokenInput}
                   onChange={(e) => setTokenInput(e.target.value)}
                   style={{ flex: 1 }}
@@ -226,7 +211,7 @@ function MemberDashboard() {
               <div className="glass-card" style={{ marginTop: "2rem", borderLeft: "4px solid var(--accent)" }}>
                 <h2 className="mb-4">{t("Pending Invitations")}</h2>
                 <div className="table-container" style={{ border: "none", margin: 0 }}>
-                  <table className="modern-table">
+                  <ResponsiveTable className="modern-table">
                     <thead>
                       <tr>
                         <th>Chit ID</th>
@@ -259,7 +244,7 @@ function MemberDashboard() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               </div>
             )}
@@ -292,7 +277,7 @@ function MemberDashboard() {
             )}
 
             {/* Split layout: Joined Chits and Open Auctions */}
-            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "2rem", marginTop: "2rem" }}>
+            <div className="responsive-columns" style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: "2rem", marginTop: "2rem" }}>
               
               {/* My Chits section */}
               <div className="glass-card">
@@ -303,7 +288,7 @@ function MemberDashboard() {
                   </div>
                 ) : (
                   <div className="table-container" style={{ border: "none", margin: 0 }}>
-                    <table className="modern-table">
+                    <ResponsiveTable className="modern-table">
                       <thead>
                         <tr>
                           <th>Chit ID</th>
@@ -338,7 +323,7 @@ function MemberDashboard() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                 )}
               </div>

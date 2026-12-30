@@ -1,7 +1,11 @@
+import ResponsiveTable from "../components/ResponsiveTable";
+import SubscriptionPanel from "../components/SubscriptionPanel";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { activateChit, deleteChit, getChitDetails, inviteMember, previewFixedPayout, releasePayout, setGroupCommission } from "../api/chitApi";
 import ReserveSettlement from "../components/ReserveSettlement";
+import DirectPayoutWorkspace from "../components/DirectPayoutWorkspace";
+import PositionInterchangePanel from "../components/PositionInterchangePanel";
 import { getRole } from "../utils/authStorage";
 import MemberVerificationLookup from "../components/MemberVerificationLookup";
 import GroupChat from '../components/GroupChat';
@@ -32,7 +36,7 @@ function ChitDetailsPage() {
   const money = (amount) => Number(amount || 0).toLocaleString("en-IN", { minimumFractionDigits: 2 });
   const payoutLabels = {
     READY: "Ready to release",
-    RELEASED: "Released to wallet",
+    RELEASED: "Payout released",
     AWAITING_MEMBER: "Awaiting assigned member",
     AWAITING_PAYMENT: "Awaiting member payments",
     AWAITING_PREVIOUS_PAYOUT: "Previous payout pending",
@@ -171,7 +175,7 @@ function ChitDetailsPage() {
     <div>
       {/* Navbar */}
       <nav className="navbar">
-        <div className="nav-brand">🪙 Smart Chit Fund</div>
+        <div className="nav-brand">Checkchit</div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate(role === "ADMIN" ? "/admin" : "/member")}>
             {t("Dashboard")}
@@ -186,7 +190,7 @@ function ChitDetailsPage() {
         <div className="view-header">
           <div className="view-title-area">
             <h1>{details?.chit?.group_name || "Chit Scheme Details"}</h1>
-            <p className="view-subtitle">Examine chit parameters, member logs, payment ledgers, and auction records.</p>
+            <p className="view-subtitle">Members, payments and payout schedule.</p>
           </div>
           <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
             {role === "ADMIN" && details && (
@@ -202,20 +206,23 @@ function ChitDetailsPage() {
           </div>
         </div>
 
+        {role === "ADMIN" && <SubscriptionPanel chitId={chitId} />}
         {errorMessage && <div className="alert alert-danger">{errorMessage}</div>}
         {successMessage && <div className="alert alert-success" role="status">{successMessage}</div>}
 
         {details && (
           <div style={{ display: "flex", flexDirection: "column", gap: "2rem" }}>
             {role === 'ADMIN' && ['DRAFT','WAITING_CONFIG','WAITING_MEMBERS','READY_TO_START'].includes(details.chit.status) && (
-              <section className="alert alert-info" aria-label="Group activation">
+              <section className="alert alert-info group-activation" aria-label="Group activation">
                 <h2>Waiting to start</h2>
                 <p>{details.membership?.message}</p>
                 <p>Review the saved schedule and members below before activating the group.</p>
-                <button className="btn btn-secondary" onClick={loadDetails}>Refresh membership</button>{' '}
+                <div className="group-activation-actions">
+                <button className="btn btn-secondary" onClick={loadDetails}>Refresh membership</button>
                 <button className="btn btn-primary" disabled={activating || !details.membership?.ready || (details.chit.type === 'FIXED' && !details.simulation?.isValid)} onClick={handleActivate}>
                   {activating ? 'Activating...' : 'Activate chit group'}
                 </button>
+                </div>
               </section>
             )}
             
@@ -301,7 +308,7 @@ function ChitDetailsPage() {
                   </>}
                 </dl>
                 <div className="table-container">
-                  <table className="modern-table">
+                  <ResponsiveTable className="modern-table">
                     <thead>
                       <tr>
                         <th>{t("Month")}</th><th>{t("Member")}</th>{monthlyCommission && <th>Gross Payout</th>}<th>{monthlyCommission ? "Net Member Payout" : "Payout Amount"}</th><th>Month Collection</th><th>Payout Status</th>
@@ -315,7 +322,7 @@ function ChitDetailsPage() {
                           <td data-label="Month"><span>{t("Month")} {payout.month_number}</span></td>
                           <td data-label="Member"><strong>{payout.member_name || "Unassigned"}</strong></td>
                           {monthlyCommission && <td data-label="Gross Payout"><span>₹{money(payout.gross_payout_amount)}</span></td>}
-                          <td data-label="Payout Amount"><span>₹{money(payout.payout_amount)}</span>{payout.status==='RELEASED'&&<small> Wallet credit: ₹{money(payout.net_payout)}; dues deducted: ₹{money(payout.withheld)}</small>}</td>
+                          <td data-label="Payout Amount"><span>₹{money(payout.payout_amount)}</span>{payout.status==='RELEASED'&&<small> Net payout: ₹{money(payout.net_payout)}; dues deducted: ₹{money(payout.withheld)}</small>}</td>
                           <td data-label="Month Collection"><span>₹{money(payout.collected_amount)}</span></td>
                           <td data-label="Payout Status">
                             <span className={`badge ${payout.status === "RELEASED" ? "badge-success" : "badge-warning"}`}>
@@ -337,22 +344,27 @@ function ChitDetailsPage() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               </section>
             )}
 
             {payoutReview&&role==='ADMIN'&&Number(payoutReview.chit_id)===Number(chitId)&&<section className="glass-card">
               <h2>Review Month {payoutReview.installment_number} payout</h2>
-              <p>Simulation only: this credits local wallets. No bank transfer is made.</p>
+              <p>Direct Payout Obligation: creates an explicit member prize &amp; organizer commission obligation directly via Cash, UPI, or Bank Transfer.</p>
               <p>Configured member payout: ₹{money(payoutReview.configured_payout)}. Dues and fines deducted: ₹{money(payoutReview.withheld)}. Member receives: <strong>₹{money(payoutReview.net_payout)}</strong>.</p>
-              <p>Dues remaining: ₹{money(payoutReview.remaining_dues)}. Commission released now: ₹{money(payoutReview.commission)}. {reserveCommission&&'Reserve commissions retain their existing schedule and final review.'}</p>
-              <p>Admin funding required: <strong>₹{money(payoutReview.admin_funding)}</strong>. This is debited from your available wallet and repaid from later group collections.</p>
-              <table className="data-table"><thead><tr><th>Installment</th><th>Principal deducted</th><th>Fine deducted</th><th>Result</th></tr></thead><tbody>{payoutReview.deductions.map(d=><tr key={d.installment_number}><td>{d.installment_number}</td><td>₹{money(d.principal)}</td><td>₹{money(d.fine)}</td><td>{d.cleared?'Cleared':'Partly paid'}</td></tr>)}</tbody></table>
-              {!payoutReview.can_release&&<p role="alert">Your available wallet cannot cover this shortfall.</p>}
-              <button className="btn btn-primary" disabled={!payoutReview.can_release||releasingMonth!==null} onClick={handleReleasePayout}>Confirm simulated payout</button>
+              <p>Dues remaining: ₹{money(payoutReview.remaining_dues)}. Commission obligation: ₹{money(payoutReview.commission)}. {reserveCommission&&'Reserve commissions retain their existing schedule and final review.'}</p>
+              <p>Unencumbered custody available: ₹{money(payoutReview.available_collections)}. Collection shortfall: <strong>₹{money(payoutReview.admin_funding)}</strong>.</p>
+              <ResponsiveTable className="data-table"><thead><tr><th>Installment</th><th>Principal deducted</th><th>Fine deducted</th><th>Result</th></tr></thead><tbody>{payoutReview.deductions.map(d=><tr key={d.installment_number}><td>{d.installment_number}</td><td>₹{money(d.principal)}</td><td>₹{money(d.fine)}</td><td>{d.cleared?'Cleared':'Partly paid'}</td></tr>)}</tbody></ResponsiveTable>
+              <button className="btn btn-primary" disabled={!payoutReview.can_release||releasingMonth!==null} onClick={handleReleasePayout}>Record direct payout obligation</button>
               <button className="btn btn-secondary" disabled={releasingMonth!==null} onClick={()=>setPayoutReview(null)}>Cancel</button>
             </section>}
+
+            <DirectPayoutWorkspace chitId={chitId} isAdmin={role === "ADMIN"} />
+
+            {details.chit.type === "FIXED" && (
+              <PositionInterchangePanel chitId={chitId} isAdmin={role === "ADMIN"} chit={details.chit} onSwapped={loadDetails} />
+            )}
 
             {reserveCommission && role === "ADMIN" && <ReserveSettlement chitId={chitId} closed={details.chit.status === "CLOSED"} transferred={details.payouts.final_balance_transferred} onClosed={loadDetails} />}
             {/* Fixed Slots Schedule (if Fixed Chit) */}
@@ -360,7 +372,7 @@ function ChitDetailsPage() {
               <div className="glass-card">
                 <h2 className="mb-4">{details.chit.chit_format || "CF2"} Position & Payout Month Schedule</h2>
                 <div className="table-container" style={{ border: "none", margin: 0 }}>
-                  <table className="modern-table">
+                  <ResponsiveTable className="modern-table">
                     <thead>
                       <tr>
                         <th>Position / Payout Month</th>
@@ -391,13 +403,13 @@ function ChitDetailsPage() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               </div>
             )}
 
             {/* Split Section: Details + Auction preview */}
-            <div style={{ display: "grid", gridTemplateColumns: details.chit.type === "FIXED" ? "1fr" : "1.2fr 1fr", gap: "2rem" }}>
+            <div className="responsive-columns" style={{ display: "grid", gridTemplateColumns: details.chit.type === "FIXED" ? "1fr" : "1.2fr 1fr", gap: "2rem" }}>
               
               {/* Members directory */}
               <div className="glass-card">
@@ -431,7 +443,7 @@ function ChitDetailsPage() {
                   </div>
                 ) : (
                   <div className="table-container" style={{ border: "none", margin: 0 }}>
-                    <table className="modern-table">
+                    <ResponsiveTable className="modern-table">
                       <thead>
                         <tr>
                           <th>{t("Name")}</th>
@@ -460,7 +472,7 @@ function ChitDetailsPage() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                 )}
               </div>
@@ -477,7 +489,7 @@ function ChitDetailsPage() {
 
             {role === 'ADMIN' && <InvitationHistory chitId={chitId} onChange={loadDetails}/>}
             {/* Split Section 2: Payments + Completed Auctions */}
-            <div style={{ display: "grid", gridTemplateColumns: details.chit.type === "FIXED" ? "minmax(0, 1fr)" : "1.2fr 1fr", gap: "2rem" }}>
+            <div className="responsive-columns" style={{ display: "grid", gridTemplateColumns: details.chit.type === "FIXED" ? "minmax(0, 1fr)" : "1.2fr 1fr", gap: "2rem" }}>
               
               {/* Payment ledger */}
               <div className="glass-card">
@@ -488,7 +500,7 @@ function ChitDetailsPage() {
                   </div>
                 ) : (
                   <div className="table-container" style={{ border: "none", margin: 0 }}>
-                    <table className="modern-table">
+                    <ResponsiveTable className="modern-table">
                       <thead>
                         <tr>
                           <th>{t("Member")}</th>
@@ -507,7 +519,7 @@ function ChitDetailsPage() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                 )}
               </div>
@@ -521,7 +533,7 @@ function ChitDetailsPage() {
                   </div>
                 ) : (
                   <div className="table-container" style={{ border: "none", margin: 0 }}>
-                    <table className="modern-table">
+                    <ResponsiveTable className="modern-table">
                       <thead>
                         <tr>
                           <th>{t("Month")}</th>
@@ -552,7 +564,7 @@ function ChitDetailsPage() {
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                 )}
               </div>}

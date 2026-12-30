@@ -36,7 +36,9 @@ const normalizeWizardConfiguration = (body) => {
   }
   const end = new Date(start);
   end.setUTCMonth(end.getUTCMonth() + duration);
-  const installment = type === "FIXED" ? money(body.monthly_installment, "Installment before availing") : Math.round(value / duration * 100) / 100;
+  if (format === "CF1" && Math.round(value * 100) % members !== 0) fail("Choose a chit value that divides equally among members to the nearest paisa.");
+  const installment = format === "CF1" ? Math.round(value * 100) / members / 100
+    : type === "FIXED" ? money(body.monthly_installment, "Installment before availing") : Math.round(value / duration * 100) / 100;
   const postInstallment = type === "FIXED" ? money(body.post_availing_installment, "Installment after availing") : installment;
   if (format === "CF1" && postInstallment < installment) fail("B installment must be greater than or equal to A installment.");
   const commission = type === "FIXED" ? normalizeCommission({

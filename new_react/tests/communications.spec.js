@@ -12,6 +12,7 @@ async function setup(page,{admin=false,history=false,failFirstSend=false}={}) {
     const req=route.request(),url=new URL(req.url()),path=url.pathname,method=req.method();
     const json=(body,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
     const body=()=>req.postDataJSON() || {};
+    if(path==='/api/connection')return json({available:true,authenticated:true});
     if(path==='/api/notifications/preferences') {if(method==='PUT')state.language=body().language;return json({language:state.language,routineSms:1,phoneVerified:0,smsAvailable:false});}
     if(path==='/api/notifications/summary')return json({unread:1});
     if(path==='/api/chats')return json([{chit_id:7,name:'Monthly members chat',unread:1,muted:state.muted}]);
