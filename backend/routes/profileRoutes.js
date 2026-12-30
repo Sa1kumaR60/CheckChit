@@ -6,6 +6,7 @@ const kycController = require("../controllers/kycController");
 const { getMemberVerificationStatus } = require("../controllers/kycAdminController");
 
 const { avatarUpload, createAvatarRateLimiter } = require("../middleware/avatarUpload");
+const { memberVerificationRateLimiter } = require("../middleware/rateLimiter");
 const avatarRateLimiter = createAvatarRateLimiter(require("../db").promise());
 
 // Member & Shared Profile Routes
@@ -46,7 +47,7 @@ router.put("/settlement-account", authMiddleware, requireRole("ADMIN"), require(
 router.get("/chit-defaults", authMiddleware, requireRole("ADMIN"), profileController.getAdminChitDefaults);
 router.put("/chit-defaults", authMiddleware, requireRole("ADMIN"), profileController.updateAdminChitDefaults);
 
-router.get("/admin/member-verification", authMiddleware, requireRole("ADMIN"), getMemberVerificationStatus);
+router.get("/admin/member-verification", authMiddleware, requireRole("ADMIN"), memberVerificationRateLimiter, getMemberVerificationStatus);
 router.post("/admin/review-kyc", authMiddleware, requireRole("ADMIN"), (req, res) => res.status(410).json({ message: "KYC is automated through DigiLocker. Admins cannot change verification status." }));
 
 module.exports = router;

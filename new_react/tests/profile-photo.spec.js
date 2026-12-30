@@ -17,13 +17,14 @@ async function setRange(locator, value) {
 async function setup(page, { saved = true, failUpload = 0, broken = false } = {}) {
   const state = { saved, profileReads: 0, uploads: 0, body: "", authenticatedReads: 0 };
   await page.addInitScript(() => {
-    localStorage.setItem("token", "isolated-browser-test-token");
-    localStorage.setItem("user", JSON.stringify({ user_id: 1, role: "MEMBER" }));
+    sessionStorage.setItem("token", "isolated-browser-test-token");
+    sessionStorage.setItem("user", JSON.stringify({ user_id: 1, role: "MEMBER" }));
   });
   await page.route(url => url.pathname.startsWith("/api/"), async route => {
     const req = route.request();
     const pathname = new URL(req.url()).pathname;
     const json = body => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    if (pathname === '/api/connection') return json({ available: true, authenticated: true });
     if (pathname === "/api/profile") {
       state.profileReads++;
       return json({ user: { user_id: 1, name: "Photo Tester", phone: "0000000000", email: "photo@example.test", role: "MEMBER", avatarUrl: state.saved ? "/api/profile/avatar" : null, verification_status: "PENDING", merit_score: 100 }, wallet: { balance: 0 } });

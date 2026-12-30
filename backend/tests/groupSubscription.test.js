@@ -1,0 +1,7 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');const service=require('../services/groupSubscription');
+const chit={chit_id:1,status:'DRAFT',duration_months:20,total_members:20,chit_value:500000};
+test('unpaid and stale subscriptions cannot invite or activate',async()=>{await assert.rejects(service.paid({query:async()=>[[]]},chit),{status:402});await assert.rejects(service.paid({query:async()=>[[{status:'PAID',months:19,chit_value:500000}]]},chit),{status:409});});
+test('paid matching terms permit access without expiry',async()=>{await service.paid({query:async()=>[[{status:'PAID',months:20,chit_value:500000,paid_at:'2020-01-01'}]]},chit);});
+test('active and completed groups cannot request changes',()=>{for(const status of ['ACTIVE','COMPLETED','CANCELLED'])assert.throws(()=>service.draft({...chit,status}),{status:409});});
+test('paid edits require exact approved terms',async()=>{let calls=0;const db={query:async()=>++calls===1?[[{status:'PAID'}]]:[[]]};await assert.rejects(service.edit(db,chit,{duration_months:18,total_members:18,chit_value:500000}),{status:409});});
+test('approval alone cannot authorize an unpaid increase',async()=>{const db={query:async sql=>sql.includes('DATABASE()')?[[{name:process.env.DB_NAME}]]:sql.includes('subscription_test_orders')?[[]]:sql.includes('group_subscriptions')?[[{status:'PAID'}]]:[[{id:3,amount:200}]]};await assert.rejects(service.edit(db,chit,{duration_months:22,total_members:22,chit_value:500000}),{status:402});});

@@ -7,17 +7,17 @@ const getSession = () => ({
   role: getRole(),
 });
 
-function ProtectedRoute({ children, allowedRole }) {
+function ProtectedRoute({ children, allowedRole, allowedRoles }) {
   const [session, setSession] = useState(getSession);
 
   useEffect(() => {
     const syncSession = () => setSession(getSession());
 
-    window.addEventListener("storage", syncSession);
+    window.addEventListener("auth-changed", syncSession);
     window.addEventListener("focus", syncSession);
 
     return () => {
-      window.removeEventListener("storage", syncSession);
+      window.removeEventListener("auth-changed", syncSession);
       window.removeEventListener("focus", syncSession);
     };
   }, []);
@@ -26,7 +26,8 @@ function ProtectedRoute({ children, allowedRole }) {
     return <Navigate to="/" />;
   }
 
-  if (allowedRole && session.role !== allowedRole) {
+  const permitted = allowedRoles || (allowedRole ? [allowedRole] : null);
+  if (permitted && !permitted.includes(session.role)) {
     return <Navigate to="/" />;
   }
 

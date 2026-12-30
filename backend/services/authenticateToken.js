@@ -2,6 +2,12 @@ const jwt = require('jsonwebtoken');
 const crypto = require('node:crypto');
 async function authenticateToken(pool, token) {
   const claims = jwt.verify(token, process.env.JWT_SECRET);
+  const hasPlatformAudience = Array.isArray(claims.aud)
+    ? claims.aud.includes('checkchit-command-center')
+    : claims.aud === 'checkchit-command-center';
+  if (claims.purpose || hasPlatformAudience || !Number.isInteger(claims.id) || !Number.isInteger(claims.token_version)) {
+    throw new Error('Invalid session');
+  }
   const [[user]] = await pool.query('SELECT user_id, role, token_version, account_status FROM users WHERE user_id = ?', [claims.id]);
   if (!user || user.account_status !== 'ACTIVE' || Number(claims.token_version) !== Number(user.token_version)) throw new Error('Invalid session');
   let sessionId;

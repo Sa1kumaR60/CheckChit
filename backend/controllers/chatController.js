@@ -77,6 +77,7 @@ exports.post = endpoint(async (c, req) => {
   const [result] = await c.query(`INSERT INTO chat_messages (chit_id,sender_id,kind,body,reply_to,client_key,requires_ack)
     VALUES (?,?,?,?,?,?,?)`, [chit.chit_id, req.user.id, announcement ? 'ANNOUNCEMENT' : 'MESSAGE', body, replyTo, clientKey, announcement && req.body.requiresAck === true]);
   if (announcement) await groupNotify(c, { chit, type: 'ANNOUNCEMENT', key: `announcement:${result.insertId}`, payload: { group: chit.group_name, messageId: result.insertId }, actorId: req.user.id, sms: req.body.sms === true });
+  else await groupNotify(c, { chit, type: 'CHAT_MESSAGE', key: `chat:${result.insertId}`, payload: { group: chit.group_name, messageId: result.insertId }, actorId: req.user.id, excludeActor: true });
   return { message_id: result.insertId, smsRequested: req.body.sms === true };
 });
 exports.edit = endpoint(async (c, req) => {

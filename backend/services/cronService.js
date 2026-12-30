@@ -39,11 +39,21 @@ const initCronJobs = () => {
       for(const [label,work] of [
         ['notifications',()=>require('./notificationJobs').runNotificationJobs()],
         ['sms',()=>require('./deliveryWorker').deliverBatch()],
-        ['payments',()=>require('./paymentWorker').runPaymentWork()],
+        ['platformCampaigns',()=>require('./platform/commsService').recoverAndDispatchCampaigns(dbPromise)],
+        ['platformAutomation',()=>require('./platform/automationRuntimeService').runAutomationRulesBatch(dbPromise)],
+        ['directPendingExpiry',()=>require('./directPayments').expireStalePendingTransactions(dbPromise)],
       ]) try { await work(); } catch(error) { console.error(`${label} worker failed:`,error.code || error.message); }
     }
     finally { communicationsRunning = false; }
   }, { timezone: 'Asia/Kolkata' });
+
+  // Recover any SENDING campaigns orphaned by an abrupt process crash shortly after boot.
+  const bootTimer = setTimeout(() => {
+    require('./platform/commsService')
+      .recoverAndDispatchCampaigns(dbPromise)
+      .catch((error) => console.error('Startup campaign recovery failed:', error?.code || error?.message));
+  }, 5000);
+  if (typeof bootTimer.unref === 'function') bootTimer.unref();
 };
 
 const cleanupExpiredResetTokens = async () => {

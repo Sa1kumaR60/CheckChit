@@ -5,9 +5,11 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
+    "browser:local": "node scripts/browser_local.js",
     "test": "node --test tests/*.test.js",
     "test:all:mysql": "node scripts/test_all_mysql.js",
     "test:kyc:mysql": "node scripts/test_kyc_mysql.js",
+    "check:release": "node scripts/check_release_readiness.js",
     "migrate:kyc": "node scripts/run_migration_014.js",
     "test:avatars": "node --test test_avatar_lifecycle.js tests/avatar_http.test.js",
     "migrate:avatars": "node scripts/run_migration_015.js",
@@ -20,18 +22,24 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1146.0",
     "axios": "^1.13.6",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
+    "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "fast-xml-parser": "^5.11.2",
+    "firebase-admin": "^14.5.0",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.4.0",
     "mysql2": "^3.19.0",
     "node-cron": "^4.2.1",
+    "otplib": "^13.6.0",
+    "pdfkit": "^0.21.0",
+    "qrcode": "^1.5.4",
     "sharp": "^0.35.4",
-    "@aws-sdk/client-s3": "^3.1146.0"
+    "ws": "^8.22.0"
   },
   "devDependencies": {
     "puppeteer-core": "^25.10.0"

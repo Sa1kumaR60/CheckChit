@@ -53,10 +53,10 @@ function Register() {
       <div className="glass-card form-card" style={{ margin: 0, width: "100%", maxWidth: "550px" }}>
         <div style={{ textAlign: "center", marginBottom: "2rem" }}>
           <div className="nav-brand" style={{ fontSize: "2rem", justifyContent: "center", marginBottom: "0.5rem" }}>
-            🪙 Smart Chit Fund
+            Checkchit
           </div>
           <p style={{ color: "var(--text-secondary)", fontSize: "0.95rem" }}>
-            Establish Trust, Mutual Savings & Payouts
+            Your savings, together.
           </p>
         </div>
 

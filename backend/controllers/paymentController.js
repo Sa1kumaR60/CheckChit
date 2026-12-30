@@ -5,6 +5,7 @@ const { upsertMonthlyPool } = require("../utils/monthlyPools");
 const { recordAuditLog } = require("../utils/auditLog");
 const { getFixedChitInstallmentAmount } = require("../utils/fixedChit");
 const { syncFixedChitSettlement } = require("../utils/fixedChitSettlement");
+const DirectPayments = require("../services/directPayments");
 
 const { assertPayableInstallment } = require("../utils/installmentEligibility");
 
@@ -13,274 +14,16 @@ const dbPromise = db.promise();
 const payableChitStatuses = new Set(["ACTIVE", "PAYMENT_COLLECTION", "AUCTION_RUNNING"]);
 
 const makePayment = async (req, res) => {
-  try {
-    const memberId = req.user?.id;
-    const { chit_id, installment_number, notes = "" } = req.body;
-    let payment_date;
-    const installmentNumber = Number(installment_number);
-
-    if (!memberId) {
-      return res.status(401).json({ message: "Unauthorized" });
-    }
-
-    if (req.user.role !== "MEMBER") {
-      return res.status(403).json({ message: "Only members can make payments" });
-    }
-
-    if (!chit_id || !installment_number) {
-      return res.status(400).json({
-        message: "chit_id and installment_number are required",
-      });
-    }
-
-    if (!Number.isInteger(installmentNumber)) {
-      return res.status(400).json({ message: "Installment month must be a whole number." });
-    }
-
-    const [[chit]] = await dbPromise.query("SELECT * FROM chits WHERE chit_id = ?", [chit_id]);
-
-    if (!chit) {
-      return res.status(404).json({ message: "Chit not found" });
-    }
-
-    if (!payableChitStatuses.has(chit.status)) {
-      return res.status(400).json({
-        message:
-          ["COMPLETED", "CLOSED", "PAYOUT_PENDING"].includes(chit.status)
-            ? "All installments are cleared for this chit group. No more installments can be paid."
-            : "This chit group is not active for payments yet.",
-      });
-    }
-
-    if (installmentNumber < 1 || installmentNumber > Number(chit.duration_months)) {
-      return res.status(400).json({ message: "Installment month is outside this chit duration." });
-    }
-
-    const [[membership]] = await dbPromise.query(
-      "SELECT * FROM chit_members WHERE chit_id = ? AND member_id = ?",
-      [chit_id, memberId]
-    );
-
-    if (!membership) {
-      return res.status(403).json({ message: "Join the chit before making payments" });
-    }
-
-    const [monthlyRules] = await dbPromise.query(
-      "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
-      [chit_id]
-    );
-    const amountDue =
-      chit.type === "FIXED"
-        ? getFixedChitInstallmentAmount({
-            chit,
-            monthlyRules,
-            assignedMonth: membership.assigned_month,
-            installmentNumber,
-          })
-        : Number(chit.monthly_installment);
-
-    if (Number(amountDue || 0) <= 0) {
-      return res.status(400).json({ message: "No payable installment amount is configured for this month." });
-    }
-
-    const connection = await dbPromise.getConnection();
-    await connection.beginTransaction();
-
-    try {
-      // The calendar and payments lock the same admin first, then the group.
-      await connection.query("SELECT user_id FROM users WHERE user_id=? FOR UPDATE", [chit.admin_id]);
-      payment_date = await require('../services/chitCalendar').today(connection, chit.admin_id);
-      const finePolicy = await require('../services/installmentFines').policy(connection, chit_id);
-      const dueDate = finePolicy
-        ? `${getInstallmentDueDate(chit.start_date, installmentNumber).slice(0,7)}-15`
-        : getInstallmentDueDate(chit.start_date, installmentNumber);
-      const paymentBreakdown = require('../services/installmentFines').calculate(chit, installmentNumber, payment_date, amountDue, finePolicy);
-      const [[lockedChit]] = await connection.query("SELECT * FROM chits WHERE chit_id = ? FOR UPDATE", [chit_id]);
-      if (!lockedChit || !payableChitStatuses.has(lockedChit.status)) {
-        throw new Error("This chit group is not accepting payments now.");
-      }
-
-      if (installmentNumber < 1 || installmentNumber > Number(lockedChit.duration_months)) {
-        throw new Error("Installment month is outside this chit duration.");
-      }
-
-      const [memberPayments] = await connection.query(
-        "SELECT installment_number, payment_status FROM payments WHERE chit_id = ? AND member_id = ?",
-        [chit_id, memberId]
-      );
-      assertPayableInstallment(lockedChit, memberPayments, installmentNumber, payment_date);
-
-      const [[existingPayment]] = await connection.query(
-        "SELECT payment_id FROM payments WHERE chit_id = ? AND member_id = ? AND installment_number = ?",
-        [chit_id, memberId, installmentNumber]
-      );
-
-      if (existingPayment) {
-        throw new Error("Payment already recorded for this installment");
-      }
-
-      const obligation = (await getMemberFinancialSummary(connection,lockedChit,memberId,payment_date)).obligations.find(o=>o.installment_number===installmentNumber);
-      const walletCharge = obligation.total;
-      const recordedFine = obligation.fine + (obligation.offset_fine || 0);
-      const recordedTotal = amountDue + recordedFine;
-      const [[wallet]] = await connection.query("SELECT * FROM wallets WHERE user_id = ? FOR UPDATE", [memberId]);
-      
-      if (!wallet || Number(wallet.balance) - Number(wallet.held_balance || 0) < walletCharge) {
-        throw new Error("Insufficient wallet balance");
-      }
-
-      await connection.query("UPDATE wallets SET balance = balance - ? WHERE wallet_id = ?", [walletCharge, wallet.wallet_id]);
-
-      const [result] = await connection.query(
-        `
-          INSERT INTO payments (
-            chit_id,
-            member_id,
-            installment_number,
-            due_date,
-            paid_at,
-            amount_due,
-            late_fee,
-            amount_paid,
-            payment_mode,
-            payment_status,
-            notes
-          )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `,
-        [
-          chit_id,
-          memberId,
-          installmentNumber,
-          dueDate,
-          payment_date,
-          amountDue,
-          recordedFine,
-          recordedTotal,
-          "WALLET",
-          paymentBreakdown.paymentStatus,
-          notes,
-        ]
-      );
-
-      const paymentId = result.insertId;
-
-      await connection.query(
-        "INSERT INTO transactions (wallet_id, amount, type, reference_id, reference_type, description) VALUES (?, ?, 'INSTALLMENT_PAYMENT', ?, 'PAYMENT', ?)",
-        [wallet.wallet_id, walletCharge, paymentId, `Installment payment for chit ${chit_id}`]
-      );
-
-      await recordAuditLog(connection, {
-        userId: memberId,
-        actionType: "PAYMENT_RECEIVED",
-        referenceType: "PAYMENT",
-        referenceId: paymentId,
-        details: {
-          chit_id: Number(chit_id),
-          installment_number: installmentNumber,
-          amount_due: amountDue,
-          late_fee: recordedFine,
-          amount_paid: recordedTotal,
-          wallet_debit: walletCharge,
-          payment_mode: "WALLET",
-        },
-      });
-
-      if (recordedFine > 0) {
-        await connection.query(
-          `
-            INSERT INTO penalties (
-              payment_id,
-              chit_id,
-              member_id,
-              installment_number,
-              penalty_type,
-              rate_applied,
-              amount,
-              reason,
-              status
-            )
-            VALUES (?, ?, ?, ?, 'LATE_FEE', ?, ?, ?, 'APPLIED')
-          `,
-          [
-            paymentId,
-            chit_id,
-            memberId,
-            installmentNumber,
-            finePolicy ? 0 : chit.late_fee_rate,
-            recordedFine,
-            finePolicy ? "Configured block/monthly fine applied" : "Late payment fee applied",
-          ]
-        );
-      }
-
-      await upsertMonthlyPool(connection, lockedChit, installmentNumber);
-      await require('../services/payoutDeductions').repay(connection,lockedChit);
-      await require('../services/fixedPayoutAccounts').repay(connection,lockedChit);
-
-      const summary = await getMemberFinancialSummary(connection, lockedChit, memberId);
-      await connection.query(
-        "UPDATE chit_members SET unpaid_streak = ?, status = ? WHERE chit_id = ? AND member_id = ?",
-        [summary.unpaidCount, summary.isDefaulter ? "DEFAULTER" : "PAID_CURRENT", chit_id, memberId]
-      );
-
-      const chitStatus = lockedChit.type === 'AUCTION' ? await require('../services/payoutDeductions').syncStatus(connection,lockedChit) : await syncFixedChitSettlement(connection, lockedChit);
-
-      let meritScoreDelta = 0;
-      if (paymentBreakdown.paymentStatus === 'PAID_ON_TIME') {
-        meritScoreDelta = 2;
-      } else if (paymentBreakdown.paymentStatus === 'LATE_PAYMENT') {
-        meritScoreDelta = -5;
-      }
-      
-      if (meritScoreDelta !== 0) {
-        await connection.query(
-          "UPDATE users SET merit_score = GREATEST(0, LEAST(100, merit_score + ?)) WHERE user_id = ?",
-          [meritScoreDelta, memberId]
-        );
-      }
-
-      await connection.commit();
-      connection.release();
-
-      return res.status(201).json({
-        message: "Payment recorded successfully",
-        payment: {
-          payment_id: paymentId,
-          installment_number: installmentNumber,
-          due_date: dueDate,
-          amount_due: amountDue,
-          late_fee: recordedFine,
-          amount_paid: recordedTotal,
-          wallet_debit: walletCharge,
-          payment_status: paymentBreakdown.paymentStatus,
-        },
-        summary,
-        chit_status: chitStatus,
-      });
-    } catch (err) {
-      await connection.rollback();
-      connection.release();
-      throw err;
-    }
-  } catch (error) {
-    if (error.status === 400) return res.status(400).json({ message: error.message });
-    if (error.code === "ER_DUP_ENTRY") {
-      return res.status(400).json({ message: "Payment already recorded for this installment" });
-    }
-    if (
-      [
-        "Insufficient wallet balance",
-        "Payment already recorded for this installment",
-        "This chit group is not accepting payments now.",
-        "Installment month is outside this chit duration.",
-      ].includes(error.message)
-    ) {
-      return res.status(400).json({ message: error.message });
-    }
-
-    return res.status(500).json({ message: error.message });
-  }
+  return res.status(410).json({
+    code: "LEGACY_FINANCIAL_WORKFLOW_RETIRED",
+    message:
+      "Legacy wallet-based installment payments have been retired. Use direct UPI submission or organizer Cash/UPI recording.",
+    replacement: {
+      member_upi_submit: "/api/payments/upi-submit",
+      admin_direct_record: "/api/payments/direct-record",
+      payment_status: "/api/payments/status/:chitId",
+    },
+  });
 };
 
 const getPaymentStatus = async (req, res) => {
@@ -320,6 +63,12 @@ const getPaymentStatus = async (req, res) => {
       );
 
       const memberOverviews = await getChitFinancialOverview(dbPromise, chit, memberships);
+      const [[pendingRow]] = await dbPromise.query(
+        `SELECT COUNT(*) AS cnt FROM installment_payment_transactions
+         WHERE chit_id = ? AND status = 'PENDING_VERIFICATION' AND (expires_at IS NULL OR expires_at > NOW())`,
+        [chitId]
+      );
+      const organizerUpi = await DirectPayments.getOrganizerUpiDetails(dbPromise, chit.admin_id);
 
       const paid_members = [];
       const unpaid_members = [];
@@ -351,7 +100,10 @@ const getPaymentStatus = async (req, res) => {
           post_availing_installment: chit.post_availing_installment,
           duration_months: chit.duration_months,
           start_date: chit.start_date,
+          pending_payment_expiry_hours: DirectPayments.pendingExpiryHours(chit),
         },
+        organizer_upi: organizerUpi,
+        pending_verification_count: Number(pendingRow?.cnt || 0),
         paid_members,
         unpaid_members,
       });
@@ -367,6 +119,13 @@ const getPaymentStatus = async (req, res) => {
     }
 
     const summary = await getMemberFinancialSummary(dbPromise, chit, memberId);
+    const organizerUpi = await DirectPayments.getOrganizerUpiDetails(dbPromise, chit.admin_id);
+    const directTransactions = await DirectPayments.listTransactions(dbPromise, {
+      userId: req.user.id,
+      role: req.user.role,
+      chitId,
+      memberId,
+    });
     const [monthlyRules] = await dbPromise.query(
       "SELECT * FROM chit_monthly_rules WHERE chit_id = ? ORDER BY month_number ASC",
       [chitId]
@@ -384,12 +143,40 @@ const getPaymentStatus = async (req, res) => {
                 installmentNumber,
               })
             : Number(chit.monthly_installment || 0);
+        const ob = summary.obligations.find((o) => o.installment_number === installmentNumber);
+        const pmt = summary.payments.find((p) => Number(p.installment_number) === installmentNumber);
+
+        const settled = pmt && ["PAID_ON_TIME", "PAID_EARLY", "LATE_PAYMENT"].includes(pmt.payment_status);
+        const fallbackOutstanding = pmt
+          ? pmt.outstanding_amount !== undefined && pmt.outstanding_amount !== null
+            ? Number(pmt.outstanding_amount)
+            : settled
+              ? 0
+              : Math.max(
+                  0,
+                  amountDue -
+                    Number(pmt.dividend_credit_applied || 0) -
+                    Number(pmt.confirmed_principal || 0)
+                )
+          : amountDue;
+        const fallbackFine =
+          pmt && !settled
+            ? Math.max(0, Number(pmt.late_fee || 0) - Number(pmt.confirmed_fine || 0))
+            : 0;
 
         return {
           installment_number: installmentNumber,
-          amount_due: summary.obligations.find(o => o.installment_number === installmentNumber)?.principal ?? amountDue,
-          fine: summary.obligations.find(o => o.installment_number === installmentNumber)?.fine || 0,
-          total_payable: summary.obligations.find(o => o.installment_number === installmentNumber)?.total || amountDue,
+          agreed_amount_due: amountDue,
+          amount_due: ob?.principal ?? (settled ? 0 : fallbackOutstanding),
+          fine: ob?.fine ?? fallbackFine,
+          total_payable: ob ? ob.total : settled ? 0 : fallbackOutstanding + fallbackFine,
+          confirmed_principal: ob?.confirmed_principal ?? Number(pmt?.confirmed_principal || 0),
+          confirmed_fine: ob?.confirmed_fine ?? Number(pmt?.confirmed_fine || 0),
+          dividend_credit_applied: ob?.dividend_credit_applied ?? Number(pmt?.dividend_credit_applied || 0),
+          cash_paid: Number(pmt?.cash_paid || 0),
+          upi_paid: Number(pmt?.upi_paid || 0),
+          pending_verification_amount: ob?.pending_verification_amount ?? Number(pmt?.pending_verification_amount || 0),
+          payment_status: pmt?.payment_status || "UNPAID",
           is_post_availing:
             chit.type === "FIXED" &&
             Number(membership.assigned_month || 0) > 0 &&
@@ -408,17 +195,204 @@ const getPaymentStatus = async (req, res) => {
         post_availing_installment: chit.post_availing_installment,
         duration_months: chit.duration_months,
         start_date: chit.start_date,
+        pending_payment_expiry_hours: DirectPayments.pendingExpiryHours(chit),
       },
+      organizer_upi: organizerUpi,
       membership,
       summary,
+      transactions: directTransactions,
       installment_schedule: installmentSchedule,
     });
   } catch (error) {
-    return res.status(500).json({ message: error.message });
+    console.error("[paymentController]", error);
+    return res.status(500).json({ message: "Unable to process payment request. Please try again." });
+  }
+};
+
+const handleDirectError = (res, error) => {
+  if (error?.status && error.status >= 400 && error.status < 500) {
+    return res.status(error.status).json({ message: error.message });
+  }
+  console.error("[paymentController]", error);
+  return res.status(500).json({ message: "Unable to process payment request. Please try again." });
+};
+
+const submitUpiInstallment = async (req, res) => {
+  try {
+    const memberId = req.user?.id;
+    if (!memberId) return res.status(401).json({ message: "Unauthorized" });
+    if (req.user.role !== "MEMBER") return res.status(403).json({ message: "Only members can submit UPI payment claims." });
+
+    const result = await DirectPayments.submitUpiInstallment(dbPromise, { memberId, body: req.body || {} });
+    return res.status(result.idempotent ? 200 : 201).json({
+      message: result.idempotent
+        ? "Existing UPI submission retrieved."
+        : "UPI payment submitted for organizer verification.",
+      ...result,
+    });
+  } catch (error) {
+    return handleDirectError(res, error);
+  }
+};
+
+const verifyDirectUpi = async (req, res) => {
+  try {
+    const adminId = req.user?.id;
+    if (!adminId) return res.status(401).json({ message: "Unauthorized" });
+    if (req.user.role !== "ADMIN") return res.status(403).json({ message: "Only organizers can verify UPI payments." });
+
+    const result = await DirectPayments.verifyUpiTransaction(dbPromise, {
+      adminId,
+      txId: req.params.txId,
+      body: req.body || {},
+    });
+    return res.status(200).json({
+      message: "UPI payment verified and recorded successfully.",
+      ...result,
+    });
+  } catch (error) {
+    return handleDirectError(res, error);
+  }
+};
+
+const rejectDirectUpi = async (req, res) => {
+  try {
+    const adminId = req.user?.id;
+    if (!adminId) return res.status(401).json({ message: "Unauthorized" });
+    if (req.user.role !== "ADMIN") return res.status(403).json({ message: "Only organizers can reject UPI claims." });
+
+    const result = await DirectPayments.rejectUpiTransaction(dbPromise, {
+      adminId,
+      txId: req.params.txId,
+      body: req.body || {},
+    });
+    return res.status(200).json({
+      message: "UPI submission rejected.",
+      ...result,
+    });
+  } catch (error) {
+    return handleDirectError(res, error);
+  }
+};
+
+const cancelPendingDirectUpi = async (req, res) => {
+  try {
+    const memberId = req.user?.id;
+    if (!memberId) return res.status(401).json({ message: "Unauthorized" });
+    if (req.user.role !== "MEMBER") return res.status(403).json({ message: "Only members can cancel their pending UPI submissions." });
+
+    const result = await DirectPayments.cancelPendingTransaction(dbPromise, {
+      memberId,
+      txId: req.params.txId,
+    });
+    return res.status(200).json({
+      message: "Pending UPI submission cancelled.",
+      ...result,
+    });
+  } catch (error) {
+    return handleDirectError(res, error);
+  }
+};
+
+const recordDirectPayment = async (req, res) => {
+  try {
+    const adminId = req.user?.id;
+    if (!adminId) return res.status(401).json({ message: "Unauthorized" });
+    if (req.user.role !== "ADMIN") return res.status(403).json({ message: "Only organizers can record direct cash or external UPI payments." });
+
+    const result = await DirectPayments.recordDirectPaymentByAdmin(dbPromise, {
+      adminId,
+      body: req.body || {},
+    });
+    return res.status(result.idempotent ? 200 : 201).json({
+      message: result.idempotent
+        ? "Existing direct payment record retrieved."
+        : "Direct payment recorded and confirmed successfully.",
+      ...result,
+    });
+  } catch (error) {
+    return handleDirectError(res, error);
+  }
+};
+
+const reverseDirectTransaction = async (req, res) => {
+  try {
+    const adminId = req.user?.id;
+    if (!adminId) return res.status(401).json({ message: "Unauthorized" });
+    if (req.user.role !== "ADMIN") return res.status(403).json({ message: "Only organizers can reverse confirmed transactions." });
+
+    const result = await DirectPayments.reverseConfirmedTransaction(dbPromise, {
+      adminId,
+      txId: req.params.txId,
+      body: req.body || {},
+    });
+    return res.status(200).json({
+      message: "Confirmed payment transaction reversed and installment totals recomputed.",
+      ...result,
+    });
+  } catch (error) {
+    return handleDirectError(res, error);
+  }
+};
+
+const getPendingVerifications = async (req, res) => {
+  try {
+    const adminId = req.user?.id;
+    if (!adminId) return res.status(401).json({ message: "Unauthorized" });
+    if (req.user.role !== "ADMIN") return res.status(403).json({ message: "Only organizers can view pending verifications." });
+
+    const chitId = req.query.chit_id ? Number(req.query.chit_id) : null;
+    const transactions = await DirectPayments.getPendingVerifications(dbPromise, { adminId, chitId });
+    return res.status(200).json({ transactions });
+  } catch (error) {
+    return handleDirectError(res, error);
+  }
+};
+
+const getTransactions = async (req, res) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ message: "Unauthorized" });
+
+    const transactions = await DirectPayments.listTransactions(dbPromise, {
+      userId,
+      role: req.user.role,
+      chitId: req.query.chit_id ? Number(req.query.chit_id) : null,
+      memberId: req.query.member_id ? Number(req.query.member_id) : null,
+      installmentNumber: req.query.installment_number ? Number(req.query.installment_number) : null,
+    });
+    return res.status(200).json({ transactions });
+  } catch (error) {
+    return handleDirectError(res, error);
+  }
+};
+
+const getReceipt = async (req, res) => {
+  try {
+    const userId = req.user?.id;
+    if (!userId) return res.status(401).json({ message: "Unauthorized" });
+
+    const receipt = await DirectPayments.getVerifiedReceipt(dbPromise, {
+      userId,
+      role: req.user.role,
+      txId: req.params.txId,
+    });
+    return res.status(200).json({ receipt });
+  } catch (error) {
+    return handleDirectError(res, error);
   }
 };
 
 module.exports = {
   makePayment,
   getPaymentStatus,
+  submitUpiInstallment,
+  verifyDirectUpi,
+  rejectDirectUpi,
+  cancelPendingDirectUpi,
+  recordDirectPayment,
+  reverseDirectTransaction,
+  getPendingVerifications,
+  getTransactions,
+  getReceipt,
 };

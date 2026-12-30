@@ -4,6 +4,8 @@ import api from '../api/client';
 import { clearAuthSession } from '../utils/authStorage';
 import { confirmSensitiveAction } from '../utils/actionConfirmation';
 import { useLanguage } from '../languageContext';
+import NativeBiometricSettings from '../components/NativeBiometricSettings';
+import NativePushSettings from '../components/NativePushSettings';
 export default function SecurityPage() {
   const { t }=useLanguage(); const navigate=useNavigate(); const [error,setError]=useState('');
   const [prefs,setPrefs]=useState(null),[code,setCode]=useState(''),[sent,setSent]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
@@ -22,5 +24,5 @@ export default function SecurityPage() {
         {!prefs?.smsAvailable && <p>{t('SMS delivery is not connected yet.')}</p>}
         <button className="btn btn-primary" disabled={!prefs?.smsAvailable||busy} onClick={requestCode}>{t('Request verification code')}</button>
         {sent && <form onSubmit={verify}><label>{t('Verification code')}<input className="form-input" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={e=>setCode(e.target.value)}/></label><button className="btn btn-primary" disabled={busy}>{t('Verify')}</button></form>}</>}
-    </section></main>;
+    </section><NativeBiometricSettings /><NativePushSettings /></main>;
 }

@@ -30,11 +30,6 @@ exports.getProfile = async (req, res) => {
       [userId]
     );
 
-    const [[wallet]] = await dbPromise.query(
-      "SELECT balance FROM wallets WHERE user_id = ?",
-      [userId]
-    );
-
     const avatarUrl = getAvatarUrl(user.avatar_key);
     const { avatar_key: _avatarKey, ...publicUser } = user;
     res.setHeader("Cache-Control", "private, no-store");
@@ -46,7 +41,6 @@ exports.getProfile = async (req, res) => {
         avatarUrl,
       },
       kyc: { eligible: isEligible(kyc), simulated: isEligible(kyc) && configuration().mode === "SIMULATED" },
-      wallet: wallet || { balance: 0.0 },
     });
   } catch (error) {
     console.error("Get Profile Error:", error);

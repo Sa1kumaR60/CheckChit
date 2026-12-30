@@ -48,7 +48,8 @@ const getChits = async (req, res) => {
 
     return res.status(200).json(rows);
   } catch (error) {
-    return res.status(500).json({ message: error.message });
+    console.error("[chitController]", error);
+    return res.status(500).json({ message: "Unable to complete chit request. Please try again." });
   }
 };
 
@@ -162,9 +163,11 @@ const getChitDetails = async (req, res) => {
       payments: isOrganizer ? payments : payments.filter(p => Number(p.member_id) === Number(userId)),
       simulation,
       payouts,
+      membership: isOrganizer ? await require('../services/groupReadiness').membershipReadiness(dbPromise, chit) : undefined,
     });
   } catch (error) {
-    return res.status(500).json({ message: error.message });
+    console.error("[chitController]", error);
+    return res.status(500).json({ message: "Unable to complete chit request. Please try again." });
   }
 };
 
@@ -204,16 +207,18 @@ const deleteChit = async (req, res) => {
       `
         SELECT
           (SELECT COUNT(*) FROM payments WHERE chit_id = ?) AS payment_count,
+          (SELECT COUNT(*) FROM installment_payment_transactions WHERE chit_id = ?) AS direct_tx_count,
           (SELECT COUNT(*) FROM bids WHERE chit_id = ?) AS bid_count,
           (SELECT COUNT(*) FROM auctions WHERE chit_id = ? AND status IN ('RUNNING', 'COMPLETED')) AS locked_auction_count,
           (SELECT COUNT(*) FROM fixed_chit_payouts WHERE chit_id = ?) AS payout_count,
           (SELECT COUNT(*) FROM fixed_chit_commissions WHERE chit_id = ?) AS commission_count
       `,
-      [chitId, chitId, chitId, chitId, chitId]
+      [chitId, chitId, chitId, chitId, chitId, chitId]
     );
 
     if (
       Number(activity.payment_count || 0) > 0 ||
+      Number(activity.direct_tx_count || 0) > 0 ||
       Number(activity.bid_count || 0) > 0 ||
       Number(activity.locked_auction_count || 0) > 0 ||
       Number(activity.payout_count || 0) > 0 ||
@@ -226,15 +231,6 @@ const deleteChit = async (req, res) => {
       });
     }
 
-    await connection.query(
-      `
-        DELETE FROM transactions
-        WHERE (reference_type = 'PAYMENT' AND reference_id IN (SELECT payment_id FROM payments WHERE chit_id = ?))
-           OR (reference_type = 'AUCTION' AND reference_id IN (SELECT auction_id FROM auctions WHERE chit_id = ?))
-           OR (reference_type = 'CHIT' AND reference_id = ?)
-      `,
-      [chitId, chitId, chitId]
-    );
     await connection.query("UPDATE member_reliability_history SET chit_id = NULL WHERE chit_id = ?", [chitId]);
     await connection.query("DELETE FROM bids WHERE chit_id = ?", [chitId]);
     await connection.query("DELETE FROM penalties WHERE chit_id = ?", [chitId]);
@@ -269,7 +265,8 @@ const deleteChit = async (req, res) => {
     return res.status(200).json({ message: "Chit group deleted successfully" });
   } catch (error) {
     await connection.rollback();
-    return res.status(500).json({ message: error.message });
+    console.error("[chitController]", error);
+    return res.status(500).json({ message: "Unable to complete chit request. Please try again." });
   } finally {
     connection.release();
   }
@@ -310,7 +307,8 @@ const getInvitations = async (req, res) => {
 
     return res.status(200).json(rows);
   } catch (error) {
-    return res.status(500).json({ message: error.message });
+    console.error("[chitController]", error);
+    return res.status(500).json({ message: "Unable to complete chit request. Please try again." });
   }
 };
 

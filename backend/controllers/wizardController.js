@@ -3,8 +3,9 @@ const { normalizeWizardConfiguration } = require("../utils/wizardConfiguration")
 const { buildFixedChitSchedule, getChitFormat } = require("../utils/fixedChit");
 const { generateFinancialSimulation } = require("../services/ruleEngine");
 const { recordAuditLog } = require("../utils/auditLog");
+const { calculateCf1Payout } = require('../utils/cf1Schedule');
 
-const draftStatuses = new Set(["DRAFT", "WAITING_CONFIG", "WAITING_MEMBERS"]);
+const draftStatuses = new Set(["DRAFT", "WAITING_CONFIG", "WAITING_MEMBERS", "READY_TO_START"]);
 const fail = (message, status = 400, extra = {}) => { throw Object.assign(new Error(message), { status, ...extra }); };
 const isAdmin = (req) => req.user?.id && req.user.role === "ADMIN";
 
@@ -19,9 +20,12 @@ const transact = async (req, res, operation) => {
     return res.status(result.code || 200).json(result.body);
   } catch (error) {
     if (connection) await connection.rollback();
-    return res.status(error.status || 500).json({
-      message: error.message, ...(error.errors ? { errors: error.errors } : {}),
-      ...(error.simulation ? { simulation: error.simulation } : {}),
+    const status = error.status && error.status < 500 ? error.status : 500;
+    if (status >= 500) console.error("[wizardController.transact]", error);
+    return res.status(status).json({
+      message: status < 500 ? error.message : "Unable to complete chit wizard action.",
+      ...(status < 500 && error.errors ? { errors: error.errors } : {}),
+      ...(status < 500 && error.simulation ? { simulation: error.simulation } : {}),
     });
   } finally {
     connection?.release();
@@ -53,6 +57,7 @@ const audit = (connection, req, chitId, actionType, details) => recordAuditLog(c
 
 const createWizardChit = (req, res) => transact(req, res, async (connection) => {
   const configuration = normalizeWizardConfiguration(req.body);
+  if(configuration.duration_months !== configuration.total_members) fail("Members and duration must be equal for per-group subscriptions.");
   const finePolicy = req.body.fine_policy;
   if (finePolicy !== undefined) require("../services/installmentFines").validate(finePolicy);
   if (configuration.type === "AUCTION") require("../services/auctionSettings").validate(req.body.auction_settings);
@@ -78,6 +83,8 @@ const updateWizardChit = (req, res) => transact(req, res, async (connection) => 
     fail("This older draft uses the previous commission terms. Create a new group to use monthly deductions.", 409);
   }
   const configuration = normalizeWizardConfiguration(req.body);
+  if(configuration.duration_months !== configuration.total_members) fail("Members and duration must be equal for per-group subscriptions.");
+  await require("../services/groupSubscription").edit(connection, chit, configuration);
   const pending = (await connection.query("SELECT * FROM chit_invitations WHERE chit_id=? AND status='PENDING'", [chit.chit_id]))[0];
   for (const invitation of pending) await require('./membershipController').resolveInvitation(connection, chit, invitation, 'CANCELLED');
   await connection.query(
@@ -103,13 +110,22 @@ const updateWizardChit = (req, res) => transact(req, res, async (connection) => 
 const saveMonthlyRules = (req, res) => transact(req, res, async (connection) => {
   const chit = await loadDraft(connection, req);
   await requireUnclaimedSlots(connection, chit.chit_id);
-  const rules = req.body.monthly_rules;
+  let rules = req.body.monthly_rules;
   if (!Array.isArray(rules) || rules.length !== Number(chit.duration_months) || rules.some((rule) => !rule || typeof rule !== "object")) {
     fail(`Provide one rule for each of the ${chit.duration_months} months.`);
   }
   const months = rules.map((rule) => Number(rule.month_number));
   if (new Set(months).size !== rules.length || months.some((month) => !Number.isInteger(month) || month < 1 || month > rules.length)) {
     fail("Each month must have exactly one rule, numbered from 1 to the group duration.");
+  }
+  // A caller may send an obsolete/manual payout. Recompute it from the saved
+  // group terms before previewing or storing, so the API cannot override CF1.
+  if (chit.type === 'FIXED' && getChitFormat(chit) === 'CF1') {
+    rules = rules.map(rule => ({ ...rule,
+      payout_amount: calculateCf1Payout(chit, rule.month_number),
+      fixed_installment_amount: chit.monthly_installment,
+      commission_rate: chit.admin_commission_rate,
+    }));
   }
   const simulation = chit.type === "FIXED" ? buildFixedChitSchedule({ chit, monthlyRules: rules }) : null;
   if (simulation) assertFunded(simulation);
@@ -155,18 +171,24 @@ const getFinancialSimulationPreview = async (req, res) => {
     const [[chit]] = await connection.query("SELECT * FROM chits WHERE chit_id = ?", [req.params.chitId]);
     if (!chit) fail("Chit not found", 404);
     if (Number(chit.admin_id) !== Number(req.user.id)) fail("You do not manage this chit group", 403);
-    return res.status(200).json({ chit, simulation: await loadSimulation(connection, chit) });
+    return res.status(200).json({ chit, simulation: await loadSimulation(connection, chit), membership: await require('../services/groupReadiness').membershipReadiness(connection, chit) });
   } catch (error) {
-    return res.status(error.status || 500).json({ message: error.message });
+    const status = error.status && error.status < 500 ? error.status : 500;
+    if (status >= 500) console.error("[wizardController.preview]", error);
+    return res.status(status).json({ message: status < 500 ? error.message : "Unable to load financial preview." });
   }
 };
 
 const activateChit = (req, res) => transact(req, res, async (connection) => {
   const chit = await loadDraft(connection, req);
+  await require("../services/groupSubscription").paid(connection, chit);
+  await require("../services/groupSubscription").requireAppliedChanges(connection, chit);
+  await connection.query("UPDATE group_subscriptions SET started_at=COALESCE(started_at,NOW()) WHERE chit_id=?", [chit.chit_id]);
   // Recompute from saved inputs under the same lock used by rule edits. A stale or
   // manipulated client preview can never authorize an unfunded schedule.
   const simulation = await loadSimulation(connection, chit);
   if (chit.type === "FIXED") assertFunded(simulation);
+  await require('../services/groupReadiness').requireFullMembership(connection, chit);
   await connection.query("UPDATE chits SET status = 'ACTIVE' WHERE chit_id = ?", [chit.chit_id]);
   await audit(connection, req, chit.chit_id, "CHIT_ACTIVATED", { group_name: chit.group_name });
   return { body: { message: "Chit group activated successfully!", status: "ACTIVE" } };

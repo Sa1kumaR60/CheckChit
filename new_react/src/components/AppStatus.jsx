@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import useAppInfo from '../hooks/useAppInfo';
 import { setLiveConnected } from '../hooks/liveConnection';
 import './AppStatus.css';
+import { getToken } from '../utils/authStorage';
+import { isNativeApp, liveUpdatesUrl } from '../utils/backendConfig';
 
 export default function AppStatus() {
   const location = useLocation();
-  const token = sessionStorage.getItem('token');
-  const info = useAppInfo();
+  const token = getToken();
   const [status, setStatus] = useState('Connecting');
   const [install, setInstall] = useState(null);
   const [help, setHelp] = useState(false);
@@ -25,7 +25,7 @@ export default function AppStatus() {
       if (stopped) return;
       if (!navigator.onLine) { report('Offline'); return; }
       report('Connecting');
-      socket = new WebSocket(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/api/live`);
+      socket = new WebSocket(liveUpdatesUrl());
       const current = socket;
       socket.onopen = () => socket.send(JSON.stringify({ type: 'authenticate', token }));
       socket.onmessage = event => {
@@ -50,9 +50,9 @@ export default function AppStatus() {
     if (!install) { setHelp(value => !value); return; }
     await install.prompt(); await install.userChoice; setInstall(null);
   };
-  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const standalone = isNativeApp() || window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   return <aside className="app-status" aria-label="App connection and installation">
-    <span>{info?.demo ? 'Family demo · simulated money & KYC' : 'Smart Chit Fund'}</span>
+    <span>Smart Chit Fund</span>
     {token && <span role="status" className={status === 'Live' ? 'live-status' : ''}>{status}</span>}
     {!standalone && <button type="button" onClick={installApp}>Install app</button>}
     {help && <div className="install-help">

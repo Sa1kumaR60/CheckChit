@@ -1,0 +1,53 @@
+const STATUS_TONE = {
+  ACTIVE: 'success',
+  VERIFIED: 'success',
+  COMPLETED: 'success',
+  COMPLETED_WITH_ISSUES: 'warning',
+  APPROVED: 'success',
+  DELIVERED: 'success',
+  SENT: 'info',
+  PROCESSING: 'warning',
+  UNRESOLVED: 'danger',
+  ACTIONED: 'success',
+  RESOLVED: 'success',
+  CONNECTED: 'success',
+  POSITIVE: 'success',
+  SUCCESS: 'success',
+  PENDING: 'warning',
+  PENDING_APPROVAL: 'warning',
+  IN_PROGRESS: 'warning',
+  REVIEWED: 'warning',
+  SCHEDULED: 'info',
+  ACCEPTED: 'info',
+  NEW: 'info',
+  OPEN: 'info',
+  DRAFT: 'default',
+  WAITING_CONFIG: 'warning',
+  WAITING_MEMBERS: 'info',
+  READY_TO_START: 'info',
+  PAYMENT_COLLECTION: 'warning',
+  AUCTION_RUNNING: 'info',
+  PAYOUT_PENDING: 'warning',
+  CLOSED: 'default',
+  NEUTRAL: 'default',
+  SKIPPED: 'default',
+  SUSPENDED: 'danger',
+  DEACTIVATED: 'danger',
+  REJECTED: 'danger',
+  CANCELLED: 'danger',
+  UNAVAILABLE: 'warning',
+  FAILED: 'danger',
+  DENIED: 'danger',
+  FAILURE: 'danger',
+  NEGATIVE: 'danger',
+  HIGH: 'danger',
+  MEDIUM: 'warning',
+  LOW: 'default',
+};
+
+export default function StatusPill({ value }) {
+  const key = String(value || '').toUpperCase();
+  const tone = STATUS_TONE[key] || 'default';
+  const cls = tone === 'default' ? 'cc-pill' : `cc-pill cc-pill-${tone}`;
+  return <span className={cls}>{value || '—'}</span>;
+}

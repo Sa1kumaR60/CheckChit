@@ -7,6 +7,7 @@
 *.key
 backend/storage/
 backend/uploads/
+backend/backups/
 # Dependencies, builds and local verification artifacts
 node_modules/
 dist/
@@ -17,6 +18,17 @@ qa_*.json
 .artifacts/
 *.log
 *.bundle
+*.jks
+*.keystore
+google-services.json
+service-account*.json
+new_react/android/.gradle/
+new_react/android/**/build/
+new_react/android/local.properties
+new_react/android/.idea/
+new_react/android/app/src/main/assets/public/
+new_react/android/app/src/main/assets/capacitor.config.json
+new_react/android/app/src/main/assets/capacitor.plugins.json
 # Local operational notes and editor files
 .vscode/
 .codex/

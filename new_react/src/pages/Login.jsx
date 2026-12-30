@@ -3,6 +3,13 @@ import { useEffect, useState } from "react";
 import { loginUser } from "../api/authApi";
 import { useNavigate } from "react-router-dom";
 import { getRole, getToken, saveAuthSession } from "../utils/authStorage";
+import NativeBiometricLogin from '../components/NativeBiometricLogin';
+
+function homeRouteForRole(role) {
+  if (role === "ADMIN") return "/admin";
+  if (role === "SUPPORT_ADMIN") return "/platform-support";
+  return "/member";
+}
 
 function Login() {
   const {t}=useLanguage();
@@ -21,7 +28,7 @@ function Login() {
 
     if (!token) return;
 
-    navigate(role === "ADMIN" ? "/admin" : "/member", { replace: true });
+    navigate(homeRouteForRole(role), { replace: true });
   }, [navigate]);
 
   const handleChange = (e) => {
@@ -54,11 +61,7 @@ function Login() {
         },
       });
 
-      if (res.data.role === "ADMIN") {
-        navigate("/admin");
-      } else {
-        navigate("/member");
-      }
+      navigate(homeRouteForRole(res.data.role));
     } catch (error) {
       setErrorMessage(
         error.response?.data?.message || "Invalid phone or password. Please try again."
@@ -73,10 +76,10 @@ function Login() {
       <div className="glass-card form-card" style={{ margin: 0, width: "100%" }}>
         <div style={{ textAlign: "center", marginBottom: "2rem" }}>
           <div className="nav-brand" style={{ fontSize: "2rem", justifyContent: "center", marginBottom: "0.5rem" }}>
-            🪙 Smart Chit Fund
+            🪙 Checkchit
           </div>
           <p style={{ color: "var(--text-secondary)", fontSize: "0.95rem" }}>
-            Secure Decentralized Chit Fund System
+            Checkchit.com
           </p>
         </div>
 
@@ -126,6 +129,7 @@ function Login() {
             {loading ? "Authenticating..." : "Login Securely"}
           </button>
         </form>
+        <NativeBiometricLogin />
 
         <div style={{ marginTop: "2.5rem", textAlign: "center", borderTop: "1px solid var(--panel-border)", paddingTop: "1.5rem" }}>
           <p style={{ color: "var(--text-secondary)", fontSize: "0.9rem" }}>

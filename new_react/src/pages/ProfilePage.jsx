@@ -27,7 +27,6 @@ function ProfilePage() {
   const [userProfile, setUserProfile] = useState(null);
   const [kycData, setKycData] = useState(null);
   const [kycHistory, setKycHistory] = useState([]);
-  const [walletData, setWalletData] = useState(null);
   const [activeTab, setActiveTab] = useState(searchParams.get("tab") === "kyc" ? "kyc" : "personal");
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState({ type: "", text: "" });
@@ -74,7 +73,6 @@ function ProfilePage() {
       const data = await getProfile();
       setUserProfile(data.user);
       setName(data.user.name);
-      setWalletData(data.wallet);
 
       const kycRes = await getKycStatus();
       setKycData({ ...kycRes.kyc, configuration: kycRes.configuration });
@@ -182,7 +180,7 @@ function ProfilePage() {
       {/* Navbar */}
       <nav className="navbar">
         <div className="nav-brand" onClick={() => navigate(isMember ? "/member" : "/admin")} style={{ cursor: "pointer" }}>
-          🪙 Smart Chit Fund
+          Checkchit
         </div>
         <div className="nav-links">
           <button className="btn btn-secondary" onClick={() => navigate(isMember ? "/member" : "/admin")}>
@@ -220,7 +218,6 @@ function ProfilePage() {
         <div className="btn-group mb-6" style={{ flexWrap: "wrap" }}>
           <button className={`btn ${activeTab === "personal" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("personal")}>Personal Info</button>
           <button className={`btn ${activeTab === "kyc" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("kyc")}>KYC & Verification</button>
-          {isMember && <button className={`btn ${activeTab === "wallet" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("wallet")}>Wallet Summary</button>}
           {!isMember && <button className={`btn ${activeTab === "settlement" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("settlement")}>Settlement Account</button>}
           {!isMember && <button className={`btn ${activeTab === "defaults" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("defaults")}>Chit Defaults</button>}
           <button className={`btn ${activeTab === "notifications" ? "btn-primary" : "btn-secondary"}`} onClick={() => setActiveTab("notifications")}>{t("Notification Preferences")}</button>
@@ -237,7 +234,7 @@ function ProfilePage() {
                 <label className="form-label">{t("Full Name")}</label>
                 <input type="text" className="form-input" value={name} onChange={(e) => setName(e.target.value)} required />
               </div>
-              <div className="form-group mb-4" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
+              <div className="form-group mb-4 responsive-columns" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
                 <div>
                   <label className="form-label">Phone Number (Read-only)</label>
                   <input type="text" className="form-input" value={userProfile?.phone} disabled style={{ opacity: 0.7 }} />
@@ -253,20 +250,6 @@ function ProfilePage() {
         )}
 
         {activeTab === "kyc" && <KycVerificationPanel kyc={kycData} history={kycHistory} />}
-
-        {/* TAB 3: Member Wallet Summary */}
-        {activeTab === "wallet" && isMember && (
-          <div className="glass-card">
-            <h2 className="mb-4">Wallet Balance & Shortcut</h2>
-            <div className="stat-card success mb-6" style={{ maxWidth: "350px" }}>
-              <span className="stat-label">Available Balance</span>
-              <span className="stat-value" style={{ color: "var(--success)" }}>₹{Number(walletData?.balance || 0).toLocaleString("en-IN")}</span>
-            </div>
-            <div className="btn-group">
-              <button className="btn btn-primary" onClick={() => navigate("/wallet")}>Go to Full Wallet & Transactions Panel</button>
-            </div>
-          </div>
-        )}
 
         {/* TAB 5: Admin Settlement Account */}
         {activeTab === "settlement" && !isMember && (

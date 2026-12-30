@@ -2,9 +2,9 @@
 const fs=require('node:fs'),path=require('node:path'),mysql=require('mysql2/promise');
 const preserved=new Set(['kyc_schema_migrations','system_fee_configs']);
 async function main(){
- for(const name of ['.env','.env.demo']){
+ for(const name of ['.env']){
   const env=require('dotenv').parse(fs.readFileSync(path.resolve(__dirname,'..',name)));
-  if(!['127.0.0.1','localhost','::1'].includes(env.DB_HOST)||!['chit_fund','chit_demo_family'].includes(env.DB_NAME)||env.NODE_ENV==='production')throw new Error('Refusing non-local or unexpected database');
+  if(!['127.0.0.1','localhost','::1'].includes(env.DB_HOST)||env.DB_NAME!=='chit_fund'||env.NODE_ENV==='production')throw new Error('Refusing non-local or unexpected database');
   const c=await mysql.createConnection({host:env.DB_HOST,user:env.DB_USER,password:env.DB_PASSWORD,database:env.DB_NAME});
   try{
    const [tables]=await c.query('SELECT TABLE_NAME,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE=\'BASE TABLE\'');

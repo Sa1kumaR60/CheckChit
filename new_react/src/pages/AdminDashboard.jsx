@@ -1,9 +1,10 @@
+import ResponsiveTable from "../components/ResponsiveTable";
+import SubscriptionReviews from "../components/SubscriptionReviews";
 import TestCalendar from "../components/TestCalendar";
 import {useLanguage} from '../languageContext';
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getAdminDashboard } from "../api/dashboardApi";
-import { getWalletDetails } from "../api/walletApi";
 import { adminResetMemberPassword } from "../api/authApi";
 import { clearAuthSession, getStoredUser } from "../utils/authStorage";
 
@@ -15,7 +16,6 @@ function AdminDashboard() {
   const {t}=useLanguage();
   const navigate = useNavigate();
   const [dashboard, setDashboard] = useState(null);
-  const [wallet, setWallet] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [resetLoading, setResetLoading] = useState(false);
   const [selectedChitId, setSelectedChitId] = useState(null);
@@ -40,9 +40,6 @@ function AdminDashboard() {
     try {
       const dbData = await getAdminDashboard();
       setDashboard(dbData);
-      
-      const walletData = await getWalletDetails();
-      setWallet(walletData.wallet);
       setErrorMessage("");
     } catch (error) {
       setErrorMessage(
@@ -96,32 +93,32 @@ function AdminDashboard() {
     <div>
       {/* Navbar */}
       <nav className="navbar">
-        <div className="nav-brand">🪙 Smart Chit Fund</div>
+        <div className="nav-brand">Checkchit</div>
         <div className="nav-links">
           <div className="nav-user">
             <span>Admin: <strong>{user?.name || "Administrator"}</strong></span>
             <span style={{ color: "var(--text-muted)" }}>|</span>
             <span>Console</span>
           </div>
-          <button className="btn btn-secondary" onClick={() => navigate("/profile")}>👤 Admin Profile</button>
-          <button className="btn btn-secondary" onClick={() => navigate("/wallet")}>Commission Wallet</button>
+          <button className="btn btn-secondary" onClick={() => navigate("/profile")}>Profile</button>
           <button className="btn btn-danger" style={{ padding: "0.5rem 1rem", fontSize: "0.85rem" }} onClick={logout}>{t("Logout")}</button>
         </div>
       </nav>
 
       <div className="glass-container">
+        <SubscriptionReviews />
         <TestCalendar onAdvance={loadData} />
         {/* Header */}
         <div className="view-header">
           <div className="view-title-area">
-            <h1>Admin Management Dashboard</h1>
-            <p className="view-subtitle">Supervise chit groups, monitor defaults, initiate monthly bidding auctions, and audit dues.</p>
+            <h1>Your groups</h1>
+            <p className="view-subtitle">Manage your groups, payments and auctions.</p>
           </div>
-          <div className="btn-group">
-            <button className="btn btn-primary" onClick={() => navigate("/create-chit")}>Create New Chit Group</button>
-            <button className="btn btn-secondary" onClick={() => navigate("/payments")}>Track Member Dues</button>
-            <button className="btn btn-secondary" onClick={() => navigate("/auctions")}>Manage Live Auctions</button>
-            <button className="btn btn-secondary" onClick={() => navigate("/monthly-reports")}>Monthly Reports</button>
+          <div className="btn-group dashboard-actions">
+            <button className="btn btn-primary" onClick={() => navigate("/create-chit")}>Create group</button>
+            <button className="btn btn-secondary" onClick={() => navigate("/payments")}>Member dues</button>
+            <button className="btn btn-secondary" onClick={() => navigate("/auctions")}>Auctions</button>
+            <button className="btn btn-secondary" onClick={() => navigate("/monthly-reports")}>Reports</button>
           </div>
         </div>
 
@@ -133,7 +130,7 @@ function AdminDashboard() {
               <div className="flex-between mb-4" style={{ alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
                 <div>
                   <h2>Chit Group Financial View</h2>
-                  <p className="view-subtitle">Select one group to see commission earned and the important numbers for that chit.</p>
+                  <p className="view-subtitle">Choose a group to view its details.</p>
                 </div>
               </div>
 
@@ -143,7 +140,7 @@ function AdminDashboard() {
                   <button className="btn btn-primary" onClick={() => navigate("/create-chit")}>Create First Chit Group</button>
                 </div>
               ) : (
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: "1.5rem" }}>
+                <div className="responsive-columns" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 320px), 1fr))", gap: "1.5rem" }}>
                   <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", maxHeight: "460px", overflowY: "auto", paddingRight: "0.25rem" }}>
                     {dashboard.chits.map((chit) => {
                       const isSelected = String(selectedChit?.chit_id) === String(chit.chit_id);
@@ -224,7 +221,7 @@ function AdminDashboard() {
                         </div>
                       </div>
 
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
+                      <div className="responsive-columns" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
                         <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
                           <h3 style={{ fontSize: "1rem" }}>Money Details</h3>
                           <div className="preview-row"><span>Chit Value</span><strong>₹{money(selectedChit.chit_value)}</strong></div>
@@ -260,16 +257,6 @@ function AdminDashboard() {
 
             {/* Stats Block */}
             <div className="stats-grid">
-              <div className="stat-card accent" onClick={() => navigate("/wallet")} style={{ cursor: "pointer" }}>
-                <span className="stat-label">Admin Wallet Balance</span>
-                <span className="stat-value" style={{ color: "var(--accent)" }}>
-                  ₹{wallet ? Number(wallet.balance).toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "0.00"}
-                </span>
-                <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "0.25rem" }}>
-                  Includes commissions credited to your wallet
-                </span>
-              </div>
-
               <div className="stat-card primary">
                 <span className="stat-label">Total Chit Groups</span>
                 <span className="stat-value">{dashboard.totals.totalChits}</span>
@@ -309,7 +296,7 @@ function AdminDashboard() {
                 </div>
               ) : (
                 <div className="table-container" style={{ border: "none", margin: 0 }}>
-                  <table className="modern-table">
+                  <ResponsiveTable className="modern-table">
                     <thead>
                       <tr>
                         <th>Chit ID</th>
@@ -351,13 +338,13 @@ function AdminDashboard() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
               )}
             </div>
 
             {/* Split layout: Defaulters & Open Auctions */}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "2rem" }}>
+            <div className="responsive-columns" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "2rem" }}>
               
               {/* Defaulter Alerts */}
               <div className="glass-card">

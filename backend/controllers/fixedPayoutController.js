@@ -18,8 +18,13 @@ const payoutHandler = previewOnly => async (req, res) => {
     return previewOnly ? res.json(payout) : res.status(201).json({ message: "Simulated payout released to the member wallet. No bank transfer was made.", payout });
   } catch (error) {
     if (connection) await connection.rollback();
-    return res.status(error.code === "ER_DUP_ENTRY" ? 409 : error.status || 500).json({
-      message: error.code === "ER_DUP_ENTRY" ? "This payout has already been released." : error.message,
+    if (error.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ message: "This payout has already been released." });
+    }
+    const status = error.status && error.status < 500 ? error.status : 500;
+    if (status >= 500) console.error("[fixedPayoutController.payoutHandler]", error);
+    return res.status(status).json({
+      message: status < 500 ? error.message : "Unable to process payout request. Please try again.",
     });
   } finally {
     connection?.release();
@@ -41,7 +46,11 @@ const setGroupCommission = async (req, res) => {
     return res.status(200).json({ message: "Admin commission saved.", admin_commission_amount: amount });
   } catch (error) {
     if (connection) await connection.rollback();
-    return res.status(error.status || 500).json({ message: error.message });
+    const status = error.status && error.status < 500 ? error.status : 500;
+    if (status >= 500) console.error("[fixedPayoutController.setGroupCommission]", error);
+    return res.status(status).json({
+      message: status < 500 ? error.message : "Unable to update commission. Please try again.",
+    });
   } finally {
     connection?.release();
   }

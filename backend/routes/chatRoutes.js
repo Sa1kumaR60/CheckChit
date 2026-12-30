@@ -1,7 +1,7 @@
 const router = require('express').Router();
-const { authMiddleware } = require('../middleware/authMiddleware');
+const { authMiddleware, requireRole } = require('../middleware/authMiddleware');
 const chat = require('../controllers/chatController');
-router.use(authMiddleware);
+router.use(authMiddleware, requireRole('MEMBER', 'ADMIN'));
 router.get('/', chat.rooms);
 router.get('/:chitId', chat.history);
 router.post('/:chitId/preview', chat.preview);

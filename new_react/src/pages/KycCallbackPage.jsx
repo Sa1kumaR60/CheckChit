@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { processKycCallback } from "../api/profileApi";
+import { getToken } from '../utils/authStorage';
 
 // Share the pending request across StrictMode mounts. Server-side consumption remains authoritative.
 const callbacks = new Map();
@@ -15,7 +16,7 @@ export default function KycCallbackPage() {
   const providerError = params.get("error");
   useEffect(() => {
     let active = true;
-    const currentToken = localStorage.getItem("token");
+    const currentToken = getToken();
     if (currentToken !== callbackAccountToken) {
       callbacks.clear();
       callbackAccountToken = currentToken;

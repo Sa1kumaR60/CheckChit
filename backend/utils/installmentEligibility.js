@@ -24,4 +24,4 @@ const assertPayableInstallment = (chit, payments, installment, referenceDate) =>
   if (installment !== state.nextPayableInstallment) fail(`Pay installment ${state.nextPayableInstallment} first, including any applicable fine.`);
   return state;
 };
-module.exports = { getPaymentDate, isSettledPayment, getInstallmentState, assertPayableInstallment };
+module.exports = { SETTLED_STATUSES, getPaymentDate, isSettledPayment, getInstallmentState, assertPayableInstallment };

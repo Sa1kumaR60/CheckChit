@@ -2,6 +2,7 @@ const db = require('../db').promise();
 const R = require('./monthlyRules');
 const F = { today: require('./chitCalendar').today, config: require('./auctionSettings').load };
 const { recordAuditLog } = require('../utils/auditLog');
+const { upsertMonthlyPool } = require('../utils/monthlyPools');
 const parse = v => typeof v === 'string' ? JSON.parse(v) : v;
 const active = "'ACCEPTED','VERIFIED','ACTIVE','PAID_CURRENT','LATE_PAYMENT','DEFAULTER','DEFAULTED','COMPLETED'";
 function check(ok, message) { if (!ok) { const e = new Error(message); e.status = 400; throw e; } }
@@ -68,13 +69,17 @@ async function start(user, body) {
     const [[previous]] = await c.query('SELECT COUNT(*) count FROM auctions WHERE chit_id=?',[chit.chit_id]);
     check(n===Number(previous.count)+1,'Start monthly allocations in order');
     const list = await members(c,chit.chit_id), eligible = list.filter(m=>!m.has_won_auction && Number(m.member_id)!==Number(user.id));
-    // Full-membership activation is a separately deferred feature.
+    await require('./groupReadiness').requireFullMembership(c,chit);
     check(eligible.length>0,'No eligible member remains');
     const increment=Number(body.bid_increment); check(Number.isInteger(increment)&&increment>0,'Minimum bid increase must be positive');
     const settings=await F.config(c,chit.chit_id);
-    const [insert]=await c.query("INSERT INTO auctions(chit_id,installment_number,pool_amount,auction_base_amount,status,started_at) VALUES(?,?,?,?,'RUNNING',NOW())",[chit.chit_id,n,chit.chit_value,chit.chit_value]);
+    const poolRes = await upsertMonthlyPool(c, chit, n);
+    const poolId = poolRes?.pool?.pool_id || null;
+    const [insert]=await c.query("INSERT INTO auctions(chit_id,installment_number,pool_id,pool_amount,auction_base_amount,status,started_at) VALUES(?,?,?,?,?,'RUNNING',NOW())",[chit.chit_id,n,poolId,chit.chit_value,chit.chit_value]);
+    if (poolId) await c.query('UPDATE monthly_pools SET auction_id=? WHERE pool_id=?',[insert.insertId,poolId]);
     await c.query('INSERT INTO auction_sessions(auction_id,increment_amount,rules_json,heartbeat_at) VALUES(?,?,?,NOW(3))',[insert.insertId,increment,JSON.stringify(settings)]);
     const a=await load(c,insert.insertId);
+    await recordAuditLog(c,{userId:user.id,actionType:'AUCTION_STARTED',referenceType:'AUCTION',referenceId:insert.insertId,details:{chit_id:chit.chit_id,installment_number:n}});
     if(n===Number(chit.duration_months) && eligible.length===1) await close(c,a,eligible[0].member_id);
     return {auction:{auction_id:insert.insertId}};
   });
@@ -135,7 +140,9 @@ async function action(user,id,kind,body={}) {
       check(cap>0 && cap<=100,'Live auction discount policy is not configured');
       check(amount<=Number(a.chit_value)*cap/100,'Bid exceeds the configured statutory discount limit');
     }
-    await c.query('INSERT INTO auction_offers(auction_id,member_id,discount_amount) VALUES(?,?,?)',[id,user.id,amount]);
+    const [offer]=await c.query('INSERT INTO auction_offers(auction_id,member_id,discount_amount) VALUES(?,?,?)',[id,user.id,amount]);
+    if(b) await require('./notificationEvents').notify(c,{userId:b.member_id,type:'AUCTION_OUTBID',key:`outbid:${offer.insertId}`,chitId:a.chit_id,
+      actorId:user.id,payload:{group:a.group_name||'Chit group',auctionId:Number(id)},url:`/auctions?chitId=${a.chit_id}`});
     if(a.mode!=='MANUAL') await c.query("UPDATE auction_sessions SET mode='AUTO',deadline_at=DATE_ADD(NOW(3), INTERVAL ? MINUTE) WHERE auction_id=?",[parse(a.rules_json).stable_minutes,id]);
     return {message:'Bid accepted'};
   });

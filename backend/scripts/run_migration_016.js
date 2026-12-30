@@ -2,7 +2,15 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 
 async function migrate(connection) {
+  async function hasTable(table) {
+    const [[row]] = await connection.query(
+      'SELECT 1 AS found FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? LIMIT 1',
+      [table]
+    );
+    return Boolean(row);
+  }
   async function column(table, name, definition) {
+    if (!(await hasTable(table))) return;
     const [rows] = await connection.query(`SHOW COLUMNS FROM \`${table}\` LIKE ?`, [name]);
     if (!rows.length) await connection.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${name}\` ${definition}`);
   }
@@ -27,8 +35,10 @@ async function migrate(connection) {
   await column('wallets', 'held_balance', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00');
   await column('password_reset_tokens', 'verified_at', 'DATETIME NULL');
   await column('transactions', 'external_key', 'VARCHAR(190) NULL');
-  const [ledgerIndex] = await connection.query("SHOW INDEX FROM transactions WHERE Key_name='uq_transaction_external'");
-  if (!ledgerIndex.length) await connection.query('ALTER TABLE transactions ADD UNIQUE KEY uq_transaction_external (wallet_id,external_key)');
+  if (await hasTable('transactions')) {
+    const [ledgerIndex] = await connection.query("SHOW INDEX FROM transactions WHERE Key_name='uq_transaction_external'");
+    if (!ledgerIndex.length) await connection.query('ALTER TABLE transactions ADD UNIQUE KEY uq_transaction_external (wallet_id,external_key)');
+  }
   const sql = await fs.readFile(path.join(__dirname, '../migrations/016_communications.sql'), 'utf8');
   for (const statement of sql.split(';').filter(s => s.trim())) await connection.query(statement);
   await column('notification_deliveries', 'contact_hash', 'CHAR(64) NULL');

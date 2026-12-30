@@ -41,21 +41,64 @@ exports.login = async (req, res) => {
 const reauthenticate = endpoint(async (c, req) => {
   const [[user]] = await c.query('SELECT password_hash,token_version FROM users WHERE user_id=?', [req.user.id]);
   if (typeof req.body.password !== 'string' || req.body.password.length > 200 || !await bcrypt.compare(req.body.password, user.password_hash)) fail('Password is incorrect.', 403);
-  return { confirmation: jwt.sign({ id: req.user.id, version: Number(user.token_version), purpose: 'sensitive-action' }, process.env.JWT_SECRET, { expiresIn: '5m' }) };
+  const rawScope = req.body.action_scope ?? req.body.scope;
+  let scope = null;
+  if (rawScope !== undefined && rawScope !== null && String(rawScope).trim() !== '') {
+    scope = String(rawScope).trim();
+    if (!/^[A-Z0-9_:-]{3,64}$/.test(scope)) fail('Invalid action confirmation scope.', 400);
+  }
+  return {
+    confirmation: jwt.sign(
+      { id: req.user.id, version: Number(user.token_version), purpose: 'sensitive-action', ...(scope ? { scope } : {}) },
+      process.env.JWT_SECRET,
+      { expiresIn: '5m' }
+    ),
+  };
 });
 exports.reauthenticate = async (req,res) => {
   try { await consumeLimit(db.promise(), `reauth:${req.user.id}`, 5, 600); }
   catch(error) { return res.status(error.status || 503).json({message:error.status ? error.message : 'Confirmation is temporarily unavailable.'}); }
   return reauthenticate(req,res);
 };
+function verifyConfirmationProof(req, expectedScope = null) {
+  const proof = jwt.verify(req.headers['x-action-confirmation'] || '', process.env.JWT_SECRET);
+  if (proof.purpose !== 'sensitive-action' || Number(proof.id) !== Number(req.user.id) || Number(proof.version) !== Number(req.user.token_version)) {
+    throw new Error();
+  }
+  if (expectedScope) {
+    if (proof.scope !== expectedScope) throw new Error();
+  } else if (proof.scope) {
+    throw new Error();
+  }
+  return proof;
+}
 function requireRecentConfirmation(req, res, next) {
   try {
-    const proof = jwt.verify(req.headers['x-action-confirmation'] || '', process.env.JWT_SECRET);
-    if (proof.purpose !== 'sensitive-action' || Number(proof.id) !== Number(req.user.id) || Number(proof.version) !== Number(req.user.token_version)) throw new Error();
+    verifyConfirmationProof(req, null);
     next();
   } catch { res.status(403).json({ message: 'Confirm your password before this sensitive action.', reauthenticationRequired: true }); }
 }
+function requireScopedConfirmation(expectedScope) {
+  return (req, res, next) => {
+    try {
+      verifyConfirmationProof(req, expectedScope);
+      next();
+    } catch {
+      res.status(403).json({
+        message: 'Confirm your password for this specific action before proceeding.',
+        reauthenticationRequired: true,
+        requiredScope: expectedScope,
+      });
+    }
+  };
+}
+function requireScopedConfirmationWhen(predicate, expectedScope) {
+  const scoped = requireScopedConfirmation(expectedScope);
+  return (req, res, next) => (predicate(req) ? scoped(req, res, next) : next());
+}
 exports.requireRecentConfirmation = requireRecentConfirmation;
+exports.requireScopedConfirmation = requireScopedConfirmation;
+exports.requireScopedConfirmationWhen = requireScopedConfirmationWhen;
 exports.revokeSessions = endpoint(async (c, req) => {
   await c.query('UPDATE users SET token_version=token_version+1 WHERE user_id=?', [req.user.id]);
   await c.query('UPDATE user_sessions SET is_revoked=1 WHERE user_id=?',[req.user.id]);

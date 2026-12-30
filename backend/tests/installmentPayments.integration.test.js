@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const db = require('../db');
 const { makePayment } = require('../controllers/paymentController');
+const DirectPayments = require('../services/directPayments');
 const { getMemberFinancialSummary, getChitFinancialOverview } = require('../utils/memberFinance');
 const { getPaymentDate } = require('../utils/installmentEligibility');
 const sql = db.promise();
@@ -13,7 +14,7 @@ test('installments use real transactions in an isolated scratch database', async
     const user = async role => {
       const id = `${Date.now()}${++serial}`;
       const [r] = await sql.query("INSERT INTO users (name, phone, email, password_hash, role) VALUES ('Installment test', ?, ?, 'test-only', ?)", [id, `${id}@example.invalid`, role]);
-      await sql.query('INSERT INTO wallets (user_id, balance) VALUES (?, 100000)', [r.insertId]);
+      await sql.query("INSERT INTO historical_wallet_archive (wallet_id, user_id, balance, archive_batch_id) VALUES (?, ?, 100000, 'ip-test')", [r.insertId + 50000, r.insertId]);
       return r.insertId;
     };
     const admin = await user('ADMIN');
@@ -24,7 +25,22 @@ test('installments use real transactions in an isolated scratch database', async
       await sql.query("INSERT INTO chit_members (chit_id, member_id, assigned_month, status) VALUES (?, ?, 1, 'ACTIVE')", [r.insertId, member]);
       for (let n = 1; n <= duration; n++) await sql.query('INSERT INTO chit_monthly_rules (chit_id, month_number, fixed_installment_amount, payout_amount) VALUES (?, ?, 1000, 3000)', [r.insertId, n]);
       const [[chit]] = await sql.query('SELECT * FROM chits WHERE chit_id = ?', [r.insertId]);
-      const pay = async month => { const res = response(); await makePayment({ user: { id: member, role: 'MEMBER' }, body: { chit_id: chit.chit_id, installment_number: month, payment_date: '1900-01-01' } }, res); return res; };
+      const pay = async month => {
+        const res = response();
+        try {
+          const today = await require('../services/chitCalendar').today(sql, owner);
+          const sum = await getMemberFinancialSummary(sql, chit, member, today);
+          const ob = sum.obligations.find(o => Number(o.installment_number) === Number(month));
+          const amt = ob ? ob.total : 1000;
+          const out = await DirectPayments.recordDirectPaymentByAdmin(sql, {
+            adminId: owner,
+            body: { chit_id: chit.chit_id, member_id: member, installment_number: month, payment_method: 'CASH', amount: amt, payment_date: today, client_request_key: `ip-${++serial}` },
+          });
+          return res.status(201).json(out);
+        } catch (e) {
+          return res.status(e.status === 409 ? 400 : (e.status || 400)).json({ message: e.message });
+        }
+      };
       return { member, chit, pay };
     };
     for (const format of ['AUCTION', 'CF1', 'CF2']) await t.test(`${format}: oldest first, two payments leave only month three due, duplicates do not debit`, async () => {
@@ -35,13 +51,17 @@ test('installments use real transactions in an isolated scratch database', async
       const attempts = await Promise.all([pay(1), pay(1)]);
       assert.deepEqual(attempts.map(r => r.code).sort(), [201, 400]);
       const first = attempts.find(r => r.code === 201);
-      assert.equal(first.body.payment.late_fee, 20, 'client backdating cannot waive fines');
+      assert.equal(Number(first.body.payment.late_fee), 20, 'client backdating cannot waive fines');
       assert.equal((await pay(2)).code, 201);
       const summary = await getMemberFinancialSummary(sql, chit, member);
       assert.deepEqual(summary.unpaidInstallments, [3]);
       assert.equal(summary.payments.length, 2);
-      const [[wallet]] = await sql.query('SELECT balance FROM wallets WHERE user_id = ?', [member]);
-      assert.equal(Number(wallet.balance), 100000 - summary.payments.reduce((sum, p) => sum + Number(p.amount_paid), 0));
+      const [[wallet]] = await sql.query('SELECT balance FROM historical_wallet_archive WHERE user_id = ?', [member]);
+      assert.equal(Number(wallet.balance), 100000);
+      const legacyRes = response();
+      await makePayment({ user: { id: member, role: 'MEMBER' }, body: { chit_id: chit.chit_id, installment_number: 3 } }, legacyRes);
+      assert.equal(legacyRes.code, 410);
+      assert.equal(legacyRes.body.code, 'LEGACY_FINANCIAL_WORKFLOW_RETIRED');
       assert.ok(summary.payments.every(p => getPaymentDate(p.paid_at) === getPaymentDate()));
     });
     await t.test('cleared current month stays clear for both member and admin; future request cannot debit', async () => {
@@ -69,7 +89,7 @@ test('installments use real transactions in an isolated scratch database', async
         const policy={blocks:[{days:5,amount:100},{days:5,amount:200},{days:6,amount:300}],monthly_amount:500};
         await F.save(sql,chit.chit_id,policy);
         assert.equal((await getMemberFinancialSummary(sql,chit,member)).pendingDues,1100);
-        assert.equal((await pay(1)).body.payment.late_fee,100);
+        assert.equal(Number((await pay(1)).body.payment.late_fee),100);
         assert.equal((await getMemberFinancialSummary(sql,chit,member)).pendingDues,0);
         assert.equal(await C.today(sql,other),getPaymentDate());
         for (const format of ['CF1','CF2']) {
@@ -79,8 +99,8 @@ test('installments use real transactions in an isolated scratch database', async
           await F.save(sql,fixed.chit.chit_id,policy);
           const quote=await getMemberFinancialSummary(sql,fixed.chit,fixed.member);
           assert.equal(quote.pendingFines,100);
-          const receipt=await fixed.pay(1);assert.equal(receipt.code,201);assert.equal(receipt.body.payment.late_fee,100);
-          assert.equal(receipt.body.payment.amount_paid,quote.pendingDues);
+          const receipt=await fixed.pay(1);assert.equal(receipt.code,201);assert.equal(Number(receipt.body.payment.late_fee),100);
+          assert.equal(Number(receipt.body.payment.amount_paid),quote.pendingDues);
         }
         const app=require('express')();app.use(require('express').json());app.use('/testing',require('../routes/chitCalendarRoutes'));
         server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});

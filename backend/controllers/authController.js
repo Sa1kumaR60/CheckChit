@@ -4,6 +4,7 @@ const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const { recordAuditLog } = require("../utils/auditLog");
 const notificationService = require("../services/notificationService");
+const { triggerAutomationEvent } = require("../services/platform/automationRuntimeService");
 
 const dbPromise = db.promise();
 
@@ -28,6 +29,11 @@ exports.register = async (req, res) => {
 
   try {
     const requestedRole = String(role || "MEMBER").toUpperCase();
+    if (requestedRole === "SUPPORT_ADMIN") {
+      return res.status(403).json({
+        message: "Platform support accounts cannot be created through public registration."
+      });
+    }
     const [[adminCountRow]] = await dbPromise.query(
       "SELECT COUNT(*) AS admin_count FROM users WHERE role = 'ADMIN'"
     );
@@ -65,23 +71,19 @@ exports.register = async (req, res) => {
       
       const userId = result.insertId;
 
-      await connection.query(
-        "INSERT INTO wallets (user_id, balance) VALUES (?, 0.00)",
-        [userId]
-      );
-
       await connection.commit();
+      await triggerAutomationEvent(dbPromise, 'USER_REGISTERED', { userId });
       res.json({
         message: "User registered successfully",
         role: normalizedRole,
       });
     } catch (err) {
       await connection.rollback();
-      console.log("MYSQL ERROR:", err);
+      console.error("[auth.register] unexpected error:", err.code || err.message);
       if (err.code === "ER_DUP_ENTRY") {
          return res.status(400).json({ message: "Phone or email already exists" });
       }
-      return res.status(500).json({ message: err.sqlMessage || "Database error" });
+      return res.status(500).json({ message: "Unable to complete registration. Please try again." });
     } finally {
       connection.release();
     }
@@ -101,7 +103,7 @@ exports.requestPasswordReset = async (req, res) => {
   if (!notificationService.canDeliverRecovery(String(identifier || '').includes('@') ? 'EMAIL' : 'PHONE')) {
     return res.status(503).json({ message: 'Account recovery delivery is not configured yet. Please contact support.' });
   }
-  const clientIp = req.ip || req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || '127.0.0.1';
+  const clientIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
 
   const genericResponse = {
     message: "If an account exists for this email/phone, password reset instructions have been sent.",
@@ -369,7 +371,7 @@ exports.adminInitiatedReset = async (req, res) => {
 
     const expiryMinutes = parseInt(process.env.RESET_EXPIRY_MINUTES, 10) || 15;
     const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
-    const clientIp = req.ip || req.headers?.['x-forwarded-for'] || req.socket?.remoteAddress || '127.0.0.1';
+    const clientIp = req.ip || req.socket?.remoteAddress || '127.0.0.1';
 
     // Invalidate existing reset tokens for member
     await dbPromise.query(
