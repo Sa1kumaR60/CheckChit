@@ -1561,7 +1561,9 @@ test("Batch 2 auction dividends, FIFO credits, residual payouts, method-change c
       const dbName = process.env.DB_NAME;
       const sc4User = `sc4app_${crypto.randomBytes(4).toString("hex")}`;
       const sc4Pass = `Sc4!${crypto.randomBytes(10).toString("hex")}`;
-      const privilegedHosts = ["localhost", "127.0.0.1"];
+      const [[hostInfo]] = await sql.query("SELECT SUBSTRING_INDEX(USER(), '@', -1) AS client_host");
+      const detectedHost = String(hostInfo?.client_host || "").trim();
+      const privilegedHosts = [...new Set(["localhost", "127.0.0.1", ...(detectedHost ? [detectedHost] : []), "%"])];
       let sc4Pool = null;
 
       try {
@@ -1577,7 +1579,7 @@ test("Batch 2 auction dividends, FIFO credits, residual payouts, method-change c
         ]);
 
         for (const host of privilegedHosts) {
-          await sql.query(`CREATE USER IF NOT EXISTS '${sc4User}'@'${host}' IDENTIFIED BY '${sc4Pass}'`);
+          await sql.query("CREATE USER IF NOT EXISTS ?@? IDENTIFIED BY ?", [sc4User, host, sc4Pass]);
           await sql.query(`GRANT SELECT ON \`${dbName}\`.* TO '${sc4User}'@'${host}'`);
           for (const tRow of tables) {
             const tbl = tRow.TABLE_NAME;
@@ -1616,6 +1618,7 @@ test("Batch 2 auction dividends, FIFO credits, residual payouts, method-change c
 
         sc4Pool = mysql.createPool({
           host: process.env.DB_HOST || "127.0.0.1",
+          port: Number(process.env.DB_PORT || 3306),
           user: sc4User,
           password: sc4Pass,
           database: dbName,
@@ -1705,9 +1708,9 @@ test("Batch 2 auction dividends, FIFO credits, residual payouts, method-change c
         assert.equal(verSc4.method_change_request.consumed_amount, 0, "DEFINER trigger released consumed_amount under SC4");
         assert.equal(verSc4.custody.bank_balance, 10000);
       } finally {
-        if (sc4Pool) await sc4Pool.end();
+        if (sc4Pool) await sc4Pool.end().catch(() => {});
         for (const host of privilegedHosts) {
-          await sql.query(`DROP USER IF EXISTS '${sc4User}'@'${host}'`);
+          await sql.query("DROP USER IF EXISTS ?@?", [sc4User, host]).catch(() => {});
         }
       }
     });

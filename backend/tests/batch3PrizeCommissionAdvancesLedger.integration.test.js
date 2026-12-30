@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const jwt = require("jsonwebtoken");
 const mysql = require("mysql2/promise");
 const db = require("../db");
@@ -384,13 +385,15 @@ test("Batch 3: wallet-free prize payouts, commissions, organizer advances, inter
       assert.throws(() => assertNoFinancialFields({ advance_id: 1, net_prize_obligation: 100 }), /Financial or restricted field/i);
 
       const dbName = process.env.DB_NAME;
-      const sc4User = `sc4b3_${Date.now().toString(36)}`;
-      const sc4Pass = "Sc4Batch3Pass!1";
-      const hosts = ["localhost", "127.0.0.1"];
+      const sc4User = `sc4b3_${crypto.randomBytes(4).toString("hex")}`;
+      const sc4Pass = `Sc4B3!${crypto.randomBytes(10).toString("hex")}`;
+      const [[hostInfo]] = await sql.query("SELECT SUBSTRING_INDEX(USER(), '@', -1) AS client_host");
+      const detectedHost = String(hostInfo?.client_host || "").trim();
+      const hosts = [...new Set(["localhost", "127.0.0.1", ...(detectedHost ? [detectedHost] : []), "%"])];
       let sc4Pool = null;
       try {
         for (const host of hosts) {
-          await sql.query(`CREATE USER IF NOT EXISTS '${sc4User}'@'${host}' IDENTIFIED BY '${sc4Pass}'`);
+          await sql.query("CREATE USER IF NOT EXISTS ?@? IDENTIFIED BY ?", [sc4User, host, sc4Pass]);
           await sql.query(`GRANT SELECT, INSERT ON \`${dbName}\`.group_ledger_entries TO '${sc4User}'@'${host}'`);
           await sql.query(
             `GRANT SELECT, INSERT (chit_id, organizer_id, funding_channel, authorized_amount, target_source_type, target_auction_id, target_fixed_payout_id, target_residual_payout_id, funding_source_note, status, client_request_key) ON \`${dbName}\`.organizer_advances TO '${sc4User}'@'${host}'`
@@ -398,6 +401,7 @@ test("Batch 3: wallet-free prize payouts, commissions, organizer advances, inter
         }
         sc4Pool = mysql.createPool({
           host: process.env.DB_HOST || "127.0.0.1",
+          port: Number(process.env.DB_PORT || 3306),
           user: sc4User,
           password: sc4Pass,
           database: dbName,
@@ -417,9 +421,9 @@ test("Batch 3: wallet-free prize payouts, commissions, organizer advances, inter
           /UPDATE command denied/i
         );
       } finally {
-        if (sc4Pool) await sc4Pool.end();
+        if (sc4Pool) await sc4Pool.end().catch(() => {});
         for (const host of hosts) {
-          await sql.query(`DROP USER IF EXISTS '${sc4User}'@'${host}'`);
+          await sql.query("DROP USER IF EXISTS ?@?", [sc4User, host]).catch(() => {});
         }
       }
     });
