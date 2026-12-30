@@ -1,6 +1,6 @@
 import ResponsiveTable from "../components/ResponsiveTable";
 import {useLanguage} from '../languageContext';
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getChits, sendReminder } from "../api/chitApi";
 import { getPaymentStatus } from "../api/paymentApi";
@@ -15,6 +15,7 @@ function PaymentPage() {
   const [selectedChitId, setSelectedChitId] = useState("");
   const [selectedChit, setSelectedChit] = useState(null);
   const [paymentStatus, setPaymentStatus] = useState(null);
+  const [loading, setLoading] = useState(false);
   const [form, setForm] = useState({
     chit_id: "",
     installment_number: "",
@@ -28,23 +29,25 @@ function PaymentPage() {
   const unpaidInstallments = paymentStatus?.summary?.unpaidInstallments || [];
   const hasNoRemainingDues = role === "MEMBER" && paymentStatus && unpaidInstallments.length === 0;
 
-  const loadChits = useCallback(async () => {
-    try {
-      const data = await getChits();
-      const visibleChits = Array.isArray(data) ? data : [];
-      setChits(
-        role === "MEMBER"
-          ? visibleChits.filter((chit) => chit.membership_status)
-          : visibleChits
-      );
-    } catch (error) {
-      console.error(error);
-    }
-  }, [role]);
-
   useEffect(() => {
-    loadChits();
-  }, [loadChits]);
+    let active = true;
+    getChits()
+      .then((data) => {
+        if (!active) return;
+        const visibleChits = Array.isArray(data) ? data : [];
+        setChits(
+          role === "MEMBER"
+            ? visibleChits.filter((chit) => chit.membership_status)
+            : visibleChits
+        );
+      })
+      .catch((error) => {
+        if (active) console.error(error);
+      });
+    return () => {
+      active = false;
+    };
+  }, [role]);
 
   const loadPaymentStatus = async (chitId) => {
     const request = ++statusRequest.current;
@@ -53,9 +56,11 @@ function PaymentPage() {
     if (!chitId) {
       setPaymentStatus(null);
       setSelectedChit(null);
+      setLoading(false);
       return;
     }
 
+    setLoading(true);
     try {
       const chosen = chits.find((c) => String(c.chit_id) === String(chitId));
       setSelectedChit(chosen || null);
@@ -68,6 +73,8 @@ function PaymentPage() {
       }
     } catch {
       if (request === statusRequest.current) setPaymentStatus(null);
+    } finally {
+      if (request === statusRequest.current) setLoading(false);
     }
   };
 
